@@ -1,0 +1,30 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets:     [ x86_64-macos, arm64-macos ]
+    symbols:     [ ___bzero, ___error, ___snprintf_chk, ___sprintf_chk,
+                   ___stack_chk_fail, ___stack_chk_guard, ___stderrp, ___stdinp,
+                   ___stdoutp, ___strcat_chk, ___strcpy_chk, ___strncat_chk,
+                   ___strncpy_chk, ___tolower, ___toupper, _abort, _abs, _accept,
+                   _atan2, _atoi, _bind, _bzero, _calloc, _closedir, _close,
+                   _connect, _cos, _cosf, _exit, _Exp, _exp, _fabs, _fabsf,
+                   _fclose, _fcntl, _feof, _fflush, _fgets, _floor, _floorf,
+                   _fmod, _fopen, _fprintf, _fputc, _fputs, _fread, _free,
+                   _fseek, _ftell, _fwrite, _getenv, _gethostbyname, _getpid, _getsockname,
+                   _gettimeofday, _htons, _inet_addr, _inet_ntoa, _inet_ntop, _inet_pton,
+                   _listen, _localtime, _log, _malloc, _memchr, _memcmp,
+                   _memcpy, _memmove, _memset, _memset_pattern16, _mkdir, _nanosleep, _ntohs,
+                   _opendir, _opendir$INODE64, _perror, _poll, _pow, _printf, _putchar, _puts,
+                   _qsort, _rand, _readdir, _readdir$INODE64, _realloc, _recv,
+                   _recvfrom, _remove, _rename, _rewind, _rmdir, _select, _send,
+                   _sendto, _setsockopt, _shutdown, _sin, _sinf, _sincos, ___sincos_stret,
+                   _sleep, _snprintf, _socket, _sprintf, _sqrt, _sqrtf, _srand,
+                   _sscanf, _stat, _stat$INODE64, _strcasecmp, _strcat, _strchr,
+                   _strcmp, _strcpy, _strdup, _strerror, _strftime, _strlen, _strncasecmp,
+                   _strncat, _strncmp, _strncpy, _strpbrk, _strrchr, _strspn, _strstr, _strtod,
+                   _strtok, _strtok_r, _strtol, _strtoul, _system, _tan, _time,
+                   _tolower, _toupper, _unlink, _usleep, _vfprintf, _vsnprintf,
+                   _vsprintf, dyld_stub_binder ]
+...

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — HG Engine</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0c141d; color: #e2edf5; max-width: 820px; margin: 40px auto; padding: 0 20px 60px; line-height: 1.65; }
+    h1, h2 { color: #f4b844; }
+    a { color: #56d4c4; }
+    code { background: #14222f; padding: 2px 6px; border-radius: 4px; color: #8be0d4; }
+    .meta { color: #9cb4c7; border-left: 3px solid #3cc2b4; padding-left: 12px; margin-bottom: 24px; }
+  </style>
+</head>
+<body>
+  <h1>Privacy Policy — HG Engine</h1>
+  <div class="meta">
+    <strong>Effective Date:</strong> December 1, 2026<br>
+    <strong>Developer:</strong> Demoteam (<code>fstasel</code>)<br>
+    <strong>Android Package:</strong> <code>com.demoteam.hgengine</code><br>
+    <strong>Source Repository:</strong> <a href="https://github.com/fstasel/HGEngine">https://github.com/fstasel/HGEngine</a>
+  </div>
+
+  <h2>1. Overview</h2>
+  <p>HG Engine is a free, open-source, clean-room cross-platform game engine port for the 1993 Amiga game <em>Hired Guns</em>, built in C11 and SDL2. <strong>HG Engine bundles NO third-party copyrighted game assets</strong>; all <em>Hired Guns</em> game data files (CD32 ISO, WHDLoad LHA/ZIP, or AmigaDOS ADF floppy images) are provided directly by the user from their own legally obtained copy.</p>
+  <p>HG Engine operates completely offline by default and <strong>does not collect, store, track, sell, or transmit any personal data</strong>.</p>
+
+  <h2>2. Information Collection and Use</h2>
+  <p>HG Engine does <strong>not</strong> collect or transmit personal identifiers, device IDs, advertising IDs (AAID/IDFA), analytics, crash telemetry, location data, contacts, photos, or background file listings.</p>
+
+  <h2>3. Local File Import &amp; Storage Access</h2>
+  <ul>
+    <li><strong>Android:</strong> Uses Android's built-in Storage Access Framework (SAF) system document picker (<code>ACTION_OPEN_DOCUMENT</code>). Only files explicitly chosen by the user are staged locally and processed into app-private storage (<code>getFilesDir()/imported_assets</code>). HG Engine requests <strong>zero</strong> broad storage permissions (<code>READ_EXTERNAL_STORAGE</code> / <code>MANAGE_EXTERNAL_STORAGE</code>).</li>
+    <li><strong>Desktop (Linux / Windows / macOS):</strong> Files dropped onto the engine window or chosen in the built-in browser are read locally from disk into <code>imported_assets/</code>.</li>
+    <li>User preferences (<code>hg_config.cfg</code>) and save games (<code>save_slot*.bin</code>) are stored strictly locally on your device.</li>
+  </ul>
+
+  <h2>4. Network &amp; LAN Multiplayer</h2>
+  <p>HG Engine includes optional peer-to-peer <strong>LAN / Direct-IP Online Multiplayer</strong> (<code>UDP port 19930</code>, LAN discovery broadcast on <code>UDP port 19931</code>). Sockets are opened only when the user explicitly starts or joins a multiplayer session. No central matchmaking server, account login, or cloud relay is used.</p>
+  <p>On Android, only <code>INTERNET</code> (user-initiated Direct-IP LAN multiplayer) and <code>VIBRATE</code> (local controller rumble) permissions are declared.</p>
+
+  <h2>5. Third-Party Services &amp; Children's Privacy</h2>
+  <p>HG Engine contains zero advertising SDKs, zero analytics libraries, and zero in-app purchases. Because no personal data is collected from any user, HG Engine complies with COPPA and GDPR requirements.</p>
+
+  <h2>6. Contact</h2>
+  <p>Questions or privacy inquiries can be submitted via GitHub Issues at <a href="https://github.com/fstasel/HGEngine/issues">https://github.com/fstasel/HGEngine/issues</a>.</p>
+</body>
+</html>

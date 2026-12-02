@@ -1,0 +1,24 @@
+# Build directories & temporary test files
+/build/
+/build_*/
+/verify_*
+
+# User runtime configuration, imported assets & save slots
+/hg_config.cfg
+/imported_assets/
+/assets/
+/gamedata/
+/saves/
+/*.bin
+
+# Compiled release bundles, staging trees & Play Store materials (stay local)
+/releases/
+
+# Private signing keys & credentials
+*.keystore
+*.jks
+keystore.properties
+
+# OS metadata
+.DS_Store
+Thumbs.db

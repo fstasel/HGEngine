@@ -1,0 +1,25 @@
+// Windows Resource Script for HG Engine
+1 ICON "hg_engine.ico"
+
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName",      "Demoteam"
+            VALUE "FileDescription",  "HG Engine"
+            VALUE "FileVersion",      "1.0.0"
+            VALUE "InternalName",     "hg_engine"
+            VALUE "OriginalFilename", "hg_engine.exe"
+            VALUE "ProductName",      "HG Engine"
+            VALUE "ProductVersion",   "1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=HG Engine
+Comment=HG Engine — Cross-Platform C11 + SDL2 Tactical Squad RPG Engine
+Exec=hg_engine
+Icon=hg_engine
+Terminal=false
+Categories=Game;ActionGame;RolePlaying;

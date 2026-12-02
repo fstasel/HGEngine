@@ -1,0 +1,10 @@
+LIBRARY winmm.dll
+EXPORTS
+timeBeginPeriod
+timeEndPeriod
+waveOutClose
+waveOutOpen
+waveOutPrepareHeader
+waveOutReset
+waveOutUnprepareHeader
+waveOutWrite
