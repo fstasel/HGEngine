@@ -33,10 +33,6 @@ extern uint32_t GetLogicalDrives(void);
 #include <unistd.h>
 #endif
 
-#if defined(HG_PLATFORM_ANDROID)
-extern void hg_android_open_document_picker(void);
-#endif
-
 static int su_tolower(unsigned char c) {
     return (c >= 'A' && c <= 'Z') ? (c + 32) : c;
 }
@@ -90,6 +86,8 @@ static int su_cmp_entry(const void *a, const void *b) {
     const HG_SetupDirEntry *ea = (const HG_SetupDirEntry *)a;
     const HG_SetupDirEntry *eb = (const HG_SetupDirEntry *)b;
     if (ea->is_parent != eb->is_parent) return ea->is_parent ? -1 : 1;
+    if ((ea->android_action != 0) != (eb->android_action != 0)) return (ea->android_action != 0) ? -1 : 1;
+    if (ea->android_action != 0 && eb->android_action != 0) return (int)ea->android_action - (int)eb->android_action;
     if (ea->is_dir != eb->is_dir) return ea->is_dir ? -1 : 1;
     if (ea->is_media != eb->is_media) return ea->is_media ? -1 : 1;
     return su_strcasecmp(ea->name, eb->name);
@@ -191,6 +189,35 @@ void hg_setup_ui_refresh_dir(HG_SetupUI *ui) {
     if (ui->entry_count > 1) {
         qsort(ui->entries, (size_t)ui->entry_count, sizeof(HG_SetupDirEntry), su_cmp_entry);
     }
+#if defined(HG_PLATFORM_ANDROID)
+    {
+        int vis_files = 0;
+        for (int i = 0; i < ui->entry_count; i++) {
+            if (!ui->entries[i].is_dir && !ui->entries[i].is_parent && ui->entries[i].android_action == 0) {
+                vis_files++;
+            }
+        }
+        if (vis_files == 0 &&
+            (strncmp(ui->current_dir, "/sdcard", 7) == 0 ||
+             strncmp(ui->current_dir, "/storage", 8) == 0 ||
+             strcmp(ui->current_dir, "/") == 0) &&
+            ui->entry_count + 2 <= HG_SETUP_MAX_ENTRIES) {
+            HG_SetupDirEntry *fe = &ui->entries[ui->entry_count++];
+            memset(fe, 0, sizeof(*fe));
+            snprintf(fe->name, sizeof(fe->name), "Tap to Pick File (.iso/.bin/.lha/.zip/.adf)...");
+            fe->is_media       = true;
+            fe->android_action = 1;
+
+            HG_SetupDirEntry *de = &ui->entries[ui->entry_count++];
+            memset(de, 0, sizeof(*de));
+            snprintf(de->name, sizeof(de->name), "Tap to Pick Folder (Extracted / Multi-ADF)...");
+            de->is_dir         = true;
+            de->android_action = 2;
+
+            qsort(ui->entries, (size_t)ui->entry_count, sizeof(HG_SetupDirEntry), su_cmp_entry);
+        }
+    }
+#endif
 }
 
 static void su_pick_default_dir(const HG_Config *cfg, char *out, size_t cap) {
@@ -235,7 +262,7 @@ void hg_setup_ui_push_log(HG_SetupUI *ui, const HG_Config *cfg, int pct, const c
     }
     if (ui->pump_cb) {
         uint64_t now = SDL_GetTicks64();
-        if (pct <= 0 || pct >= 99 || now < ui->last_pump_ms || (now - ui->last_pump_ms) >= 20ULL) {
+        if (pct <= 0 || pct >= 99 || now < ui->last_pump_ms || (now - ui->last_pump_ms) >= 16ULL) {
             ui->last_pump_ms = now;
             ui->pump_cb(ui, cfg, ui->pump_user);
         }
@@ -288,6 +315,9 @@ bool hg_setup_ui_clear_cache(HG_SetupUI *ui, HG_Config *cfg) {
     snprintf(cfg->assets_root,  sizeof(cfg->assets_root),  "%s", dst_dir);
     snprintf(cfg->whdload_root, sizeof(cfg->whdload_root), "%s", dst_dir);
     cfg->profile          = HG_PROFILE_AGA_CD32;
+#if defined(HG_PLATFORM_ANDROID)
+    hg_android_clear_staging_cache();
+#endif
     ui->has_valid_assets  = false;
     ui->cache_erased      = true;
     ui->dirty_reload      = true;
@@ -296,6 +326,7 @@ bool hg_setup_ui_clear_cache(HG_SetupUI *ui, HG_Config *cfg) {
     ui->import_ok         = false;
     ui->is_busy           = false;
 
+    hg_setup_ui_refresh_dir(ui);
     hg_setup_ui_push_log(ui, cfg, 0, "Cache erased & engine tables reset. Select media to import.");
     return true;
 }
@@ -305,10 +336,20 @@ typedef struct {
     const HG_Config *cfg;
 } SU_ProgressCtx;
 
+static int su_map_import_pct(int base_pct, int raw_pct, int cur_pct, bool is_busy) {
+    if (raw_pct <= 0 || raw_pct >= 100) return raw_pct;
+    int b = (base_pct > 0 && base_pct < 90) ? base_pct : 0;
+    int mapped = b + ((100 - b) * raw_pct) / 100;
+    if (mapped > 99) mapped = 99;
+    if (is_busy && mapped < cur_pct) mapped = cur_pct;
+    return mapped;
+}
+
 static void su_import_progress_cb(int pct, const char *stage, void *user) {
     SU_ProgressCtx *ctx = (SU_ProgressCtx *)user;
     if (!ctx || !ctx->ui) return;
-    hg_setup_ui_push_log(ctx->ui, ctx->cfg, pct, stage);
+    int mapped = su_map_import_pct(ctx->ui->progress_base_pct, pct, ctx->ui->progress_pct, ctx->ui->is_busy);
+    hg_setup_ui_push_log(ctx->ui, ctx->cfg, mapped, stage);
 }
 
 bool hg_setup_ui_import_path(HG_SetupUI *ui, HG_Config *cfg, const char *src_path) {
@@ -317,9 +358,13 @@ bool hg_setup_ui_import_path(HG_SetupUI *ui, HG_Config *cfg, const char *src_pat
     char dst_dir[512];
     hg_importer_get_default_dir(cfg, dst_dir, sizeof(dst_dir));
 
+    ui->progress_base_pct = (ui->is_staging && ui->progress_pct > 5 && ui->progress_pct < 50)
+                            ? ui->progress_pct : 0;
+    ui->is_staging        = false;
     ui->is_busy           = true;
     ui->has_import_result = false;
-    ui->progress_pct      = 5;
+    int start_pct         = (ui->progress_base_pct > 5) ? ui->progress_base_pct : 5;
+    ui->progress_pct      = start_pct;
     ui->last_pump_ms      = 0;
     {
         const char *bn = strrchr(src_path, '/');
@@ -327,7 +372,7 @@ bool hg_setup_ui_import_path(HG_SetupUI *ui, HG_Config *cfg, const char *src_pat
         if (bs && (!bn || bs > bn)) bn = bs;
         char start_msg[192];
         snprintf(start_msg, sizeof(start_msg), "Starting import: %s", bn ? (bn + 1) : src_path);
-        hg_setup_ui_push_log(ui, cfg, 5, start_msg);
+        hg_setup_ui_push_log(ui, cfg, start_pct, start_msg);
     }
 
     const char *plist[1] = { src_path };
@@ -423,9 +468,9 @@ static void su_entry_full_path(const HG_SetupUI *ui, int idx, char *out, size_t 
 static int su_hit_quick_btn(int mx, int my) {
     if (my >= 102 && my < 126) {
 #if defined(HG_PLATFORM_ANDROID)
-        if (mx >= 24  && mx < 120) return 1; /* Downloads */
-        if (mx >= 126 && mx < 212) return 2; /* Storage */
-        if (mx >= 218 && mx < 424) return 3; /* Browse Files (SAF) */
+        if (mx >= 24  && mx < 150) return 3; /* Pick File(s)... (SAF) */
+        if (mx >= 156 && mx < 284) return 1; /* Pick Folder... (SAF) */
+        if (mx >= 290 && mx < 424) return 2; /* App Storage */
         if (mx >= 430 && mx < 616) return 4; /* Erase Data Cache */
 #else
         if (mx >= 24  && mx < 108) return 0; /* Home */
@@ -435,11 +480,40 @@ static int su_hit_quick_btn(int mx, int my) {
 #endif
     }
     if (my >= 370 && my < 404) {
-        if (mx >= 24  && mx < 214) return 10; /* Import Current Folder */
-        if (mx >= 224 && mx < 414) return 11; /* Import Selected Item */
+        if (mx >= 24  && mx < 214) return 10; /* Import Current Folder / Pick Folder */
+        if (mx >= 224 && mx < 414) return 11; /* Import Selected Item / Pick File(s) */
         if (mx >= 424 && mx < 616) return 12; /* Launch Game / Back */
     }
     return -1;
+}
+
+static bool su_activate_entry(HG_SetupUI *ui, HG_Config *cfg, int idx) {
+    if (!ui || idx < 0 || idx >= ui->entry_count) return false;
+    const HG_SetupDirEntry *en = &ui->entries[idx];
+#if defined(HG_PLATFORM_ANDROID)
+    if (en->android_action == 1) {
+        ui->is_staging = true;
+        ui->has_import_result = false;
+        hg_setup_ui_push_log(ui, cfg, 2, "Opening Android file picker (SAF)...");
+        hg_android_open_document_picker();
+        return true;
+    }
+    if (en->android_action == 2) {
+        ui->is_staging = true;
+        ui->has_import_result = false;
+        hg_setup_ui_push_log(ui, cfg, 2, "Opening Android folder picker (SAF)...");
+        hg_android_open_folder_picker();
+        return true;
+    }
+#endif
+    if (en->is_dir) {
+        su_enter_dir(ui, en->name);
+        return true;
+    }
+    char p[640];
+    su_entry_full_path(ui, idx, p, sizeof(p));
+    hg_setup_ui_import_path(ui, cfg, p);
+    return true;
 }
 
 int hg_setup_ui_handle_event(HG_SetupUI *ui, HG_Config *cfg, const SDL_Event *ev, int mx640, int my512) {
@@ -478,7 +552,10 @@ int hg_setup_ui_handle_event(HG_SetupUI *ui, HG_Config *cfg, const SDL_Event *ev
             hg_setup_ui_refresh_dir(ui);
         } else if (btn == 1) {
 #if defined(HG_PLATFORM_ANDROID)
-            if (su_dir_exists("/sdcard/Download")) snprintf(ui->current_dir, sizeof(ui->current_dir), "/sdcard/Download");
+            ui->is_staging = true;
+            ui->has_import_result = false;
+            hg_setup_ui_push_log(ui, cfg, 2, "Opening Android folder picker (SAF)...");
+            hg_android_open_folder_picker();
 #else
             const char *h = getenv("HOME");
             if (!h || !h[0]) h = getenv("USERPROFILE");
@@ -487,25 +564,57 @@ int hg_setup_ui_handle_event(HG_SetupUI *ui, HG_Config *cfg, const SDL_Event *ev
                 snprintf(dl, sizeof(dl), "%s/Downloads", h);
                 if (su_dir_exists(dl)) snprintf(ui->current_dir, sizeof(ui->current_dir), "%s", dl);
             }
-#endif
             hg_setup_ui_refresh_dir(ui);
+#endif
         } else if (btn == 2) {
 #if defined(HG_PLATFORM_ANDROID)
-            snprintf(ui->current_dir, sizeof(ui->current_dir), "%s", su_dir_exists("/sdcard") ? "/sdcard" : "/");
+            if (cfg && cfg->user_data_dir[0] && su_dir_exists(cfg->user_data_dir)) {
+                snprintf(ui->current_dir, sizeof(ui->current_dir), "%s", cfg->user_data_dir);
+            } else {
+                snprintf(ui->current_dir, sizeof(ui->current_dir), "%s", su_dir_exists("/sdcard") ? "/sdcard" : "/");
+            }
 #else
             snprintf(ui->current_dir, sizeof(ui->current_dir), "/");
 #endif
             hg_setup_ui_refresh_dir(ui);
         } else if (btn == 3) {
 #if defined(HG_PLATFORM_ANDROID)
+            ui->is_staging = true;
+            ui->has_import_result = false;
             hg_setup_ui_push_log(ui, cfg, 2, "Opening Android file picker (SAF)...");
             hg_android_open_document_picker();
 #endif
         } else if (btn == 4) {
             hg_setup_ui_clear_cache(ui, cfg);
         } else if (btn == 10) {
+#if defined(HG_PLATFORM_ANDROID)
+            if (strncmp(ui->current_dir, "/sdcard", 7) == 0 ||
+                strncmp(ui->current_dir, "/storage", 8) == 0) {
+                ui->is_staging = true;
+                ui->has_import_result = false;
+                hg_setup_ui_push_log(ui, cfg, 2, "Opening Android folder picker (SAF)...");
+                hg_android_open_folder_picker();
+            } else {
+                hg_setup_ui_import_path(ui, cfg, ui->current_dir);
+            }
+#else
             hg_setup_ui_import_path(ui, cfg, ui->current_dir);
+#endif
         } else if (btn == 11) {
+#if defined(HG_PLATFORM_ANDROID)
+            if (ui->selected_idx >= 0 && ui->selected_idx < ui->entry_count &&
+                !ui->entries[ui->selected_idx].is_parent && !ui->entries[ui->selected_idx].is_dir &&
+                ui->entries[ui->selected_idx].android_action == 0) {
+                char p[640];
+                su_entry_full_path(ui, ui->selected_idx, p, sizeof(p));
+                hg_setup_ui_import_path(ui, cfg, p);
+            } else {
+                ui->is_staging = true;
+                ui->has_import_result = false;
+                hg_setup_ui_push_log(ui, cfg, 2, "Opening Android file picker (SAF)...");
+                hg_android_open_document_picker();
+            }
+#else
             if (ui->selected_idx >= 0 && ui->selected_idx < ui->entry_count && !ui->entries[ui->selected_idx].is_parent) {
                 char p[640];
                 su_entry_full_path(ui, ui->selected_idx, p, sizeof(p));
@@ -513,6 +622,7 @@ int hg_setup_ui_handle_event(HG_SetupUI *ui, HG_Config *cfg, const SDL_Event *ev
             } else {
                 hg_setup_ui_import_path(ui, cfg, ui->current_dir);
             }
+#endif
         } else if (btn == 12) {
             if (ui->has_valid_assets) {
                 ui->active = false;
@@ -525,13 +635,11 @@ int hg_setup_ui_handle_event(HG_SetupUI *ui, HG_Config *cfg, const SDL_Event *ev
             int row = (my512 - SU_LIST_Y0) / SU_ROW_H;
             int idx = ui->scroll_top + row;
             if (idx >= 0 && idx < ui->entry_count) {
-                if (ui->selected_idx == idx) {
-                    if (ui->entries[idx].is_dir) su_enter_dir(ui, ui->entries[idx].name);
-                    else {
-                        char p[640];
-                        su_entry_full_path(ui, idx, p, sizeof(p));
-                        hg_setup_ui_import_path(ui, cfg, p);
-                    }
+                if (ui->entries[idx].android_action != 0) {
+                    ui->selected_idx = idx;
+                    su_activate_entry(ui, cfg, idx);
+                } else if (ui->selected_idx == idx) {
+                    su_activate_entry(ui, cfg, idx);
                 } else {
                     ui->selected_idx = idx;
                 }
@@ -550,14 +658,7 @@ int hg_setup_ui_handle_event(HG_SetupUI *ui, HG_Config *cfg, const SDL_Event *ev
         } else if (sym == SDLK_DELETE) {
             hg_setup_ui_clear_cache(ui, cfg);
         } else if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_SPACE) {
-            if (ui->selected_idx >= 0 && ui->selected_idx < ui->entry_count) {
-                if (ui->entries[ui->selected_idx].is_dir) su_enter_dir(ui, ui->entries[ui->selected_idx].name);
-                else {
-                    char p[640];
-                    su_entry_full_path(ui, ui->selected_idx, p, sizeof(p));
-                    hg_setup_ui_import_path(ui, cfg, p);
-                }
-            }
+            su_activate_entry(ui, cfg, ui->selected_idx);
         } else if (sym == SDLK_F5) {
             hg_setup_ui_import_path(ui, cfg, ui->current_dir);
         } else if (sym == SDLK_ESCAPE) {
@@ -578,14 +679,7 @@ int hg_setup_ui_handle_event(HG_SetupUI *ui, HG_Config *cfg, const SDL_Event *ev
             if (ui->selected_idx + 1 < ui->entry_count) ui->selected_idx++;
             if (ui->selected_idx >= ui->scroll_top + SU_VIS_ROWS) ui->scroll_top = ui->selected_idx - SU_VIS_ROWS + 1;
         } else if (b == SDL_CONTROLLER_BUTTON_A) {
-            if (ui->selected_idx >= 0 && ui->selected_idx < ui->entry_count) {
-                if (ui->entries[ui->selected_idx].is_dir) su_enter_dir(ui, ui->entries[ui->selected_idx].name);
-                else {
-                    char p[640];
-                    su_entry_full_path(ui, ui->selected_idx, p, sizeof(p));
-                    hg_setup_ui_import_path(ui, cfg, p);
-                }
-            }
+            su_activate_entry(ui, cfg, ui->selected_idx);
         } else if (b == SDL_CONTROLLER_BUTTON_X) {
             hg_setup_ui_import_path(ui, cfg, ui->current_dir);
         } else if (b == SDL_CONTROLLER_BUTTON_Y && ui->has_valid_assets) {
@@ -677,12 +771,13 @@ void hg_setup_ui_render(const HG_SetupUI *ui, const HG_Config *cfg, uint32_t *ou
     su_draw_text_scale(out_argb_640x512, 640, 512, 28, 17, "HG ENGINE  v1.0.0", 0xFFF4B844U, 2, 0);
     su_draw_text(out_argb_640x512, 640, 512, 28, 39, "ENGINE PORT FOR HIRED GUNS  |  MEDIA IMPORTER", 0xFF8CCAC6U, 52);
 
-    const char *badge = ui->is_busy ? "IMPORTING..."
+    bool active_import = (ui->is_busy || ui->is_staging);
+    const char *badge = active_import ? "IMPORTING..."
                         : (ui->has_valid_assets
                            ? ((cfg && cfg->profile == HG_PROFILE_OCS_ECS) ? "OCS / ECS READY" : "AGA / CD32 READY")
                            : "NO GAME DATA");
-    uint32_t badge_bg = ui->is_busy ? 0xFF1C3C60U : (ui->has_valid_assets ? 0xFF184A38U : 0xFF5A3416U);
-    uint32_t badge_bd = ui->is_busy ? 0xFF60C8FFU : (ui->has_valid_assets ? 0xFF4CE09AU : 0xFFF4A838U);
+    uint32_t badge_bg = active_import ? 0xFF1C3C60U : (ui->has_valid_assets ? 0xFF184A38U : 0xFF5A3416U);
+    uint32_t badge_bd = active_import ? 0xFF60C8FFU : (ui->has_valid_assets ? 0xFF4CE09AU : 0xFFF4A838U);
     su_draw_frame(out_argb_640x512, 640, 512, 462, 18, 150, 28, badge_bg, badge_bd, badge_bd);
     su_draw_text(out_argb_640x512, 640, 512, 474, 28, badge, 0xFFFFFFFFU, 18);
 
@@ -693,12 +788,12 @@ void hg_setup_ui_render(const HG_SetupUI *ui, const HG_Config *cfg, uint32_t *ou
 
     /* Quick Jump + Cache Clean Row */
 #if defined(HG_PLATFORM_ANDROID)
-    su_draw_frame(out_argb_640x512, 640, 512, 24,  102, 96,  24, ui->hover_btn == 1 ? 0xFF234B5AU : 0xFF18303EU, 0xFF4CC0B8U, 0xFF1B3A44U);
-    su_draw_text(out_argb_640x512, 640, 512, 36,  110, "Downloads", 0xFFFFFFFFU, 10);
-    su_draw_frame(out_argb_640x512, 640, 512, 126, 102, 86,  24, ui->hover_btn == 2 ? 0xFF234B5AU : 0xFF18303EU, 0xFF4CC0B8U, 0xFF1B3A44U);
-    su_draw_text(out_argb_640x512, 640, 512, 141, 110, "Storage", 0xFFFFFFFFU, 9);
-    su_draw_frame(out_argb_640x512, 640, 512, 218, 102, 206, 24, ui->hover_btn == 3 ? 0xFF336870U : 0xFF204A52U, 0xFFF4B844U, 0xFF22505AU);
-    su_draw_text(out_argb_640x512, 640, 512, 249, 110, "Browse Files (SAF)", 0xFFFFE090U, 22);
+    su_draw_frame(out_argb_640x512, 640, 512, 24,  102, 126, 24, ui->hover_btn == 3 ? 0xFF336870U : 0xFF204A52U, 0xFFF4B844U, 0xFF22505AU);
+    su_draw_text(out_argb_640x512, 640, 512, 34,  110, "Pick File(s)", 0xFFFFE090U, 14);
+    su_draw_frame(out_argb_640x512, 640, 512, 156, 102, 128, 24, ui->hover_btn == 1 ? 0xFF234B5AU : 0xFF18303EU, 0xFF4CC0B8U, 0xFF1B3A44U);
+    su_draw_text(out_argb_640x512, 640, 512, 168, 110, "Pick Folder", 0xFFFFFFFFU, 14);
+    su_draw_frame(out_argb_640x512, 640, 512, 290, 102, 134, 24, ui->hover_btn == 2 ? 0xFF234B5AU : 0xFF18303EU, 0xFF4CC0B8U, 0xFF1B3A44U);
+    su_draw_text(out_argb_640x512, 640, 512, 312, 110, "App Storage", 0xFFFFFFFFU, 14);
     su_draw_frame(out_argb_640x512, 640, 512, 430, 102, 186, 24, ui->hover_btn == 4 ? 0xFF6A2828U : 0xFF441C1CU, 0xFFFF7868U, 0xFF5A2424U);
     su_draw_text(out_argb_640x512, 640, 512, 459, 110, "Erase Data Cache", 0xFFFFD8D0U, 20);
 #else
@@ -732,11 +827,15 @@ void hg_setup_ui_render(const HG_SetupUI *ui, const HG_Config *cfg, uint32_t *ou
         } else if (idx == ui->hover_idx) {
             su_fill_rect(out_argb_640x512, 640, 512, 27, ry, 586, SU_ROW_H - 1, 0xFF142834U);
         }
-        const char *tag = en->is_dir ? "[DIR]  " : (en->is_media ? "[MEDIA]" : "[FILE] ");
-        uint32_t col = en->is_dir ? 0xFF70D8FFU : (en->is_media ? 0xFFF4C048U : 0xFF90A0ACU);
+        const char *tag = (en->android_action == 1) ? "[FILES]"
+                        : ((en->android_action == 2) ? "[FLDR] "
+                        : (en->is_dir ? "[DIR]  " : (en->is_media ? "[MEDIA]" : "[FILE] ")));
+        uint32_t col = (en->android_action != 0) ? 0xFF6CF0B8U
+                     : (en->is_dir ? 0xFF70D8FFU : (en->is_media ? 0xFFF4C048U : 0xFF90A0ACU));
         su_draw_text(out_argb_640x512, 640, 512, 34, ry + 5, tag, col, 8);
-        su_draw_text(out_argb_640x512, 640, 512, 106, ry + 5, en->name, 0xFFECF4F8U, 50);
-        if (!en->is_dir) {
+        su_draw_text(out_argb_640x512, 640, 512, 106, ry + 5, en->name,
+                     (en->android_action != 0) ? 0xFFFFE8A0U : 0xFFECF4F8U, 58);
+        if (!en->is_dir && en->android_action == 0) {
             char szbuf[24];
             if (en->size >= 1024ULL * 1024ULL) snprintf(szbuf, sizeof(szbuf), "%llu MB", (unsigned long long)(en->size / (1024ULL * 1024ULL)));
             else snprintf(szbuf, sizeof(szbuf), "%llu KB", (unsigned long long)((en->size + 1023ULL) / 1024ULL));
@@ -746,10 +845,18 @@ void hg_setup_ui_render(const HG_SetupUI *ui, const HG_Config *cfg, uint32_t *ou
 
     /* Action Buttons */
     su_draw_frame(out_argb_640x512, 640, 512, 24,  370, 190, 34, ui->hover_btn == 10 ? 0xFF285864U : 0xFF183C46U, 0xFF56D4C4U, 0xFF1D4850U);
+#if defined(HG_PLATFORM_ANDROID)
+    su_draw_text(out_argb_640x512, 640, 512, 46,  383, "Select Folder...", 0xFFFFFFFFU, 20);
+#else
     su_draw_text(out_argb_640x512, 640, 512, 35,  383, "Import Current Folder", 0xFFFFFFFFU, 22);
+#endif
 
     su_draw_frame(out_argb_640x512, 640, 512, 224, 370, 190, 34, ui->hover_btn == 11 ? 0xFF285864U : 0xFF183C46U, 0xFFF4B844U, 0xFF4A3C1EU);
+#if defined(HG_PLATFORM_ANDROID)
+    su_draw_text(out_argb_640x512, 640, 512, 248, 383, "Select File(s)...", 0xFFFFE8A0U, 20);
+#else
     su_draw_text(out_argb_640x512, 640, 512, 239, 383, "Import Selected File", 0xFFFFE8A0U, 21);
+#endif
 
     uint32_t l_bg = ui->has_valid_assets ? (ui->hover_btn == 12 ? 0xFF287850U : 0xFF1C5A3CU) : 0xFF222A32U;
     uint32_t l_bd = ui->has_valid_assets ? 0xFF60F0A0U : 0xFF40505CU;
@@ -765,7 +872,7 @@ void hg_setup_ui_render(const HG_SetupUI *ui, const HG_Config *cfg, uint32_t *ou
     if (pct > 0) {
         int fw = (512 * pct) / 100;
         if (fw < 2) fw = 2;
-        uint32_t bar_col = ui->is_busy ? 0xFF3CC8E8U
+        uint32_t bar_col = (ui->is_busy || ui->is_staging) ? 0xFF3CC8E8U
                          : ((ui->has_import_result && !ui->import_ok) ? 0xFFE86850U : 0xFF48DC90U);
         su_fill_rect(out_argb_640x512, 640, 512, 36, 418, fw, 8, bar_col);
     }
@@ -776,7 +883,7 @@ void hg_setup_ui_render(const HG_SetupUI *ui, const HG_Config *cfg, uint32_t *ou
     for (int li = 0; li < ui->log_count && li < HG_SETUP_LOG_LINES; li++) {
         bool is_last = (li == ui->log_count - 1);
         uint32_t lcol = is_last ? ((ui->has_import_result && !ui->import_ok) ? 0xFFFF7860U
-                                   : (ui->is_busy ? 0xFF7CE8FFU : 0xFF6CF0B8U))
+                                   : ((ui->is_busy || ui->is_staging) ? 0xFF7CE8FFU : 0xFF6CF0B8U))
                                 : 0xFF88A8B6U;
         su_draw_text(out_argb_640x512, 640, 512, 34, 433 + li * 13, ui->log_lines[li], lcol, 72);
     }

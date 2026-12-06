@@ -449,16 +449,19 @@ void hg_net_disconnect(HG_NetState *net) {
             hg_closesocket(net->client_fds[i]);
             net->client_fds[i] = -1;
         }
-        net->rx_len[i] = 0;
+        net->rx_len[i]     = 0;
+        net->last_rx_ms[i] = 0;
         memset(&net->slots[i], 0, sizeof(net->slots[i]));
         net->slots[i].char_id = i;
         net->chsel_cursor[i]  = i;
     }
-    net->active        = false;
-    net->is_host       = false;
-    net->local_slot    = 0;
-    net->num_players   = 1;
-    net->remote_paused = false;
+    net->active              = false;
+    net->is_host             = false;
+    net->local_slot          = 0;
+    net->num_players         = 1;
+    net->session_num_players = 0;
+    net->last_tx_ms          = 0;
+    net->remote_paused       = false;
     net->paused_by_slot= -1;
     net->slots[0].occupied   = true;
     net->slots[0].ready      = true;
@@ -528,11 +531,14 @@ bool hg_net_start_host(HG_NetState *net, uint16_t port) {
         hg_net_set_status(net, "Error: Port already in use");
         return false;
     }
-    net->listen_fd   = fd;
-    net->active      = true;
-    net->is_host     = true;
-    net->local_slot  = 0;
-    net->num_players = 1;
+    net->listen_fd           = fd;
+    net->active              = true;
+    net->is_host             = true;
+    net->local_slot          = 0;
+    net->num_players         = 1;
+    net->session_num_players = 0;
+    net->last_tx_ms          = (uint32_t)SDL_GetTicks();
+    if (net->last_tx_ms == 0) net->last_tx_ms = 1U;
     net->slots[0].occupied   = true;
     net->slots[0].ready      = true;
     net->slots[0].asset_hash = net->local_asset_hash;
@@ -572,10 +578,14 @@ bool hg_net_join_server(HG_NetState *net, const char *ip_port) {
     }
     set_nonblocking(fd);
     set_nodelay(fd);
-    net->host_fd    = fd;
-    net->active     = true;
-    net->is_host    = false;
-    net->local_slot = 1;
+    net->host_fd             = fd;
+    net->active              = true;
+    net->is_host             = false;
+    net->local_slot          = 1;
+    net->session_num_players = 0;
+    net->last_rx_ms[0]       = (uint32_t)SDL_GetTicks();
+    if (net->last_rx_ms[0] == 0) net->last_rx_ms[0] = 1U;
+    net->last_tx_ms          = net->last_rx_ms[0];
     hg_net_reset_prediction(net);
 
     uint8_t hello[32];
@@ -603,6 +613,7 @@ void hg_net_send_chsl_update(HG_NetState *net, int slot, int cursor_cid, bool lo
 
 void hg_net_send_chsl_launch(HG_NetState *net, int act_map, const int squad_ids[4], int num_players, uint32_t rng_seed) {
     if (!net || !net->active || !net->is_host) return;
+    net->session_num_players = (num_players >= 1 && num_players <= 4) ? num_players : net->num_players;
     uint8_t p[12];
     hg_wbe16(p + 0, (uint16_t)act_map);
     p[2] = (uint8_t)num_players;
@@ -626,6 +637,7 @@ void hg_net_send_wmap_state(HG_NetState *net, int cam_x, int cam_y, int cur_x, i
 
 void hg_net_send_wmap_launch(HG_NetState *net, int locn_idx, bool launch_3d, uint32_t rng_seed) {
     if (!net || !net->active || !net->is_host) return;
+    net->session_num_players = net->num_players;
     uint8_t p[8];
     hg_wbe16(p + 0, (uint16_t)locn_idx);
     p[2] = launch_3d ? 1 : 0;
@@ -716,6 +728,7 @@ void hg_net_send_goto_wmap(HG_NetState *net, int wm_locn, int wm_last_locn,
 
 void hg_net_broadcast_save_state(HG_NetState *net, const void *save_state, size_t save_sz) {
     if (!net || !net->active || !net->is_host || !save_state || save_sz == 0) return;
+    net->session_num_players = net->num_players;
     broadcast_packet(net, HG_NMSG_SAVE_SYNC, save_state, (uint32_t)save_sz, -1);
 }
 
@@ -801,6 +814,7 @@ static int handle_incoming_packet(HG_NetState *net, int from_slot, int current_s
             net->slots[i].char_id     = 0;
             net->chsel_cursor[i]      = 0;
         }
+        net->session_num_players = net->num_players;
         ret_act = HG_NET_ACT_START_CHSEL;
     } else if (type == HG_NMSG_CHSEL_UPDATE && len >= 3) {
         int s = pay[0];
@@ -833,10 +847,11 @@ static int handle_incoming_packet(HG_NetState *net, int from_slot, int current_s
             }
         }
     } else if (type == HG_NMSG_CHSEL_LAUNCH && !net->is_host && len >= 8) {
-        net->launch_act_map  = (int)hg_be16(pay + 0);
-        net->num_players     = pay[2];
+        net->launch_act_map      = (int)hg_be16(pay + 0);
+        net->num_players         = pay[2];
+        net->session_num_players = pay[2];
         for (int i = 0; i < 4; i++) net->slots[i].char_id = pay[4 + i];
-        net->launch_rng_seed = (len >= 12) ? hg_be32(pay + 8) : 0x54312142U;
+        net->launch_rng_seed     = (len >= 12) ? hg_be32(pay + 8) : 0x54312142U;
         hg_net_reset_prediction(net);
         net->has_chsl_launch = true;
     } else if (type == HG_NMSG_WMAP_STATE && !net->is_host && len >= 12) {
@@ -957,6 +972,8 @@ static int handle_incoming_packet(HG_NetState *net, int from_slot, int current_s
         net->sync_wm_prompt    = -1;
         memcpy(net->goto_wm_completed, pay + 12, 32);
         net->has_goto_wmap     = true;
+    } else if (type == HG_NMSG_PING) {
+        /* Keepalive heartbeat: last_rx_ms already refreshed in poll_stream_fd */
     }
     return ret_act;
 }
@@ -969,6 +986,8 @@ static int poll_stream_fd(HG_NetState *net, int slot_idx, int fd, int current_sc
         if (avail <= 0) break;
         int n = (int)recv(fd, (char *)(net->rx_buf[slot_idx] + net->rx_len[slot_idx]), avail, 0);
         if (n > 0) {
+            uint32_t rx_now = (uint32_t)SDL_GetTicks();
+            net->last_rx_ms[slot_idx] = rx_now ? rx_now : 1U;
             net->rx_len[slot_idx] += n;
         } else if (n == 0) {
             *out_closed = true;
@@ -1077,6 +1096,12 @@ int hg_net_poll(HG_NetState *net, int current_scene, bool local_settings_open) {
         broadcast_packet(net, HG_NMSG_PAUSE_STATE, p, 2, -1);
     }
 
+    /* 2b. Periodic TCP heartbeat keepalive (every 1500 ms) to detect abrupt/silent peer loss */
+    if ((int32_t)(now_ms - net->last_tx_ms) >= 1500) {
+        net->last_tx_ms = now_ms ? now_ms : 1U;
+        broadcast_packet(net, HG_NMSG_PING, NULL, 0, -1);
+    }
+
     int ret_act = HG_NET_ACT_NONE;
     if (net->is_host) {
         /* Accept new clients if in lobby (scene == 8) */
@@ -1098,6 +1123,7 @@ int hg_net_poll(HG_NetState *net, int current_scene, bool local_settings_open) {
                     set_nodelay(cfd);
                     net->client_fds[free_slot] = cfd;
                     net->rx_len[free_slot]     = 0;
+                    net->last_rx_ms[free_slot] = now_ms ? now_ms : 1U;
                     net->slots[free_slot].occupied = true;
                     net->slots[free_slot].ready    = false;
                     snprintf(net->slots[free_slot].name, sizeof(net->slots[free_slot].name), "Player%d", free_slot + 1);
@@ -1109,14 +1135,22 @@ int hg_net_poll(HG_NetState *net, int current_scene, bool local_settings_open) {
         for (int s = 1; s < HG_NET_MAX_PEERS; s++) {
             if (net->client_fds[s] < 0) continue;
             bool closed = false;
+            bool timed_out = false;
             int act = poll_stream_fd(net, s, net->client_fds[s], current_scene, &closed);
             if (act != HG_NET_ACT_NONE) ret_act = act;
+            if (!closed && net->last_rx_ms[s] != 0 && (int32_t)(now_ms - net->last_rx_ms[s]) > 8000) {
+                closed = true;
+                timed_out = true;
+            }
             if (closed) {
                 char dmsg[80];
-                snprintf(dmsg, sizeof(dmsg), "%s (P%d) disconnected - Host Auto-saved!", net->slots[s].name, s + 1);
+                snprintf(dmsg, sizeof(dmsg),
+                         timed_out ? "%s (P%d) timed out - Host Auto-saved!" : "%s (P%d) disconnected - Host Auto-saved!",
+                         net->slots[s].name, s + 1);
                 hg_closesocket(net->client_fds[s]);
                 net->client_fds[s] = -1;
                 net->rx_len[s]     = 0;
+                net->last_rx_ms[s] = 0;
                 memset(&net->slots[s], 0, sizeof(net->slots[s]));
                 net->slots[s].char_id = s;
                 if (current_scene == 0) {
@@ -1133,12 +1167,17 @@ int hg_net_poll(HG_NetState *net, int current_scene, bool local_settings_open) {
         }
     } else {
         bool closed = false;
+        bool timed_out = false;
         int act = poll_stream_fd(net, 0, net->host_fd, current_scene, &closed);
         if (act != HG_NET_ACT_NONE) ret_act = act;
+        if (!closed && net->last_rx_ms[0] != 0 && (int32_t)(now_ms - net->last_rx_ms[0]) > 8000) {
+            closed = true;
+            timed_out = true;
+        }
         if (closed) {
             /* Only the Host auto-saves on disconnect; clients simply return to Lobby! */
             hg_net_disconnect(net);
-            hg_net_set_status(net, "Disconnected from Host - Returned to Lobby.");
+            hg_net_set_status(net, timed_out ? "Connection timed out - Returned to Lobby." : "Disconnected from Host - Returned to Lobby.");
             ret_act = HG_NET_ACT_GOTO_LOBBY;
         }
     }

@@ -452,6 +452,10 @@ void hg_map_set_num_players(HG_MapWorld *w, int num_players) {
     if (!w) return;
     if (num_players < 1 || num_players > 4) num_players = 1;
     w->num_players = num_players;
+    w->leader1     = 0;
+    for (int p = 0; p < 4; p++) {
+        w->players[p].in_team = 0;
+    }
     if (num_players == 3) {
         /* 3-Player Mode: 3 viewports (2 top, 1 bottom-centered at x=80), 4th char disabled & removed from map */
         w->players[2].view_xoffset = 80;

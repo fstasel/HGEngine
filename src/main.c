@@ -37,10 +37,6 @@ static void resolve_fill_backdrop(const HG_DemoAssets *a, const uint8_t **out_da
     }
 }
 
-#if defined(HG_PLATFORM_ANDROID)
-extern bool hg_android_poll_import_progress(int *out_pct, char *out_msg, size_t cap);
-#endif
-
 static void cli_import_progress_cb(int pct, const char *stage, void *user) {
     (void)user;
     if (!stage || !stage[0]) return;
@@ -53,6 +49,7 @@ typedef struct {
     SDL_Texture  *tex640;
     uint32_t     *fb640;
     bool          quit_requested;
+    char          pending_drop[512];
 } HG_SetupPumpState;
 
 static void render_setup_frame_present(SDL_Renderer *ren, SDL_Texture *tex640, uint32_t *fb640,
@@ -75,6 +72,9 @@ static void setup_modal_pump_cb(const HG_SetupUI *ui, const HG_Config *cfg, void
         if (ev.type == SDL_QUIT) {
             ps->quit_requested = true;
         } else if (ev.type == SDL_DROPFILE && ev.drop.file) {
+            if (!ui->is_busy && ps->pending_drop[0] == '\0') {
+                snprintf(ps->pending_drop, sizeof(ps->pending_drop), "%s", ev.drop.file);
+            }
             SDL_free(ev.drop.file);
         }
     }
@@ -86,7 +86,11 @@ static int run_setup_wizard_modal(SDL_Renderer *ren, SDL_Texture *tex640, uint32
                                   HG_Config *cfg, bool can_cancel, const char *auto_drop_path,
                                   bool *out_dirty_reload) {
     static HG_SetupUI sui;
-    HG_SetupPumpState pstate = { ren, tex640, fb640, false };
+    HG_SetupPumpState pstate;
+    memset(&pstate, 0, sizeof(pstate));
+    pstate.ren    = ren;
+    pstate.tex640 = tex640;
+    pstate.fb640  = fb640;
     hg_setup_ui_init(&sui, cfg, can_cancel);
     sui.pump_cb   = setup_modal_pump_cb;
     sui.pump_user = &pstate;
@@ -98,17 +102,39 @@ static int run_setup_wizard_modal(SDL_Renderer *ren, SDL_Texture *tex640, uint32
     int ret = 0;
     int mx = 320, my = 256;
     bool modal_run = !pstate.quit_requested;
+#if defined(HG_PLATFORM_ANDROID)
+    int wait_surface_frames = 0;
+#endif
 
     while (modal_run) {
 #if defined(HG_PLATFORM_ANDROID)
         {
             int apct = 0;
             char amsg[192];
-            if (hg_android_poll_import_progress(&apct, amsg, sizeof(amsg))) {
+            while (hg_android_poll_import_progress(&apct, amsg, sizeof(amsg))) {
+                sui.is_staging = (apct > 0 && apct < 100);
                 hg_setup_ui_push_log(&sui, cfg, apct, amsg);
+            }
+            if (!sui.is_busy) {
+                if (hg_android_has_surface() || wait_surface_frames >= 25) {
+                    char staged_dir[512];
+                    if (hg_android_poll_import_staged(staged_dir, sizeof(staged_dir))) {
+                        wait_surface_frames = 0;
+                        render_setup_frame_present(ren, tex640, fb640, &sui, cfg);
+                        hg_setup_ui_import_path(&sui, cfg, staged_dir);
+                    }
+                } else {
+                    wait_surface_frames++;
+                }
             }
         }
 #endif
+        if (!sui.is_busy && pstate.pending_drop[0] != '\0') {
+            char tmp_drop[512];
+            snprintf(tmp_drop, sizeof(tmp_drop), "%s", pstate.pending_drop);
+            pstate.pending_drop[0] = '\0';
+            hg_setup_ui_import_path(&sui, cfg, tmp_drop);
+        }
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) {
@@ -722,6 +748,7 @@ int main(int argc, char **argv) {
         world.is_training_game = false; \
         world.all_dead         = false; \
         world.mission_complete = false; \
+        world.leader1          = 0; \
         for (int _rp = 0; _rp < 4; _rp++) { \
             world.players[_rp].dead        = false; \
             world.players[_rp].fitness     = 65535; \
@@ -733,7 +760,11 @@ int main(int argc, char **argv) {
 
     #define APPLY_CAMPAIGN_CARRYOVER(saved_pl_arr, npl) do { \
         /* Exact WorldMap.s:112, 1327-1376 (remove_keys) & Main.s:5122-5144: carry over surviving stats & inventory, strip keys 71..76! */ \
+        world.leader1 = 0; \
         int _max_cp = ((npl) == 3) ? 3 : 4; \
+        for (int _cp = 0; _cp < 4; _cp++) { \
+            world.players[_cp].in_team = 0; \
+        } \
         for (int _cp = 0; _cp < _max_cp; _cp++) { \
             HG_PlayerState *_dst_p = &world.players[_cp]; \
             const HG_PlayerState *_src_p = &(saved_pl_arr)[_cp]; \
@@ -911,6 +942,7 @@ int main(int argc, char **argv) {
         if (net.pending_disconnect_autosave) {
             net.pending_disconnect_autosave = false;
             EXEC_HOST_DISCONNECT_AUTOSAVE();
+            net.session_num_players = net.num_players;
             RESET_WORLD_FOR_NEW_GAME();
         }
         if (net.active && !net.is_host) {
@@ -1187,6 +1219,11 @@ int main(int argc, char **argv) {
 
         bool want_import_wizard = false;
         char want_import_drop[512] = "";
+#if defined(HG_PLATFORM_ANDROID)
+        if (!net.active && hg_android_poll_import_staged(want_import_drop, sizeof(want_import_drop))) {
+            want_import_wizard = true;
+        }
+#endif
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) {
@@ -1979,8 +2016,10 @@ int main(int argc, char **argv) {
                         if (dir != 0) {
                             int cand = (dir > 0) ? HG_PAD_AXIS_LR : HG_PAD_AXIS_LL;
                             int mhp = 0, mact = -1;
-                            if (scene == 0 && !settings.open) {
-                                /* Strict binding: Left Analog X only acts in-game if explicitly bound in pad_binds! */
+                            if (settings.open && settings.listening_for_pad) {
+                                hg_settings_handle_pad_button(&settings, &cfg, cand);
+                            } else if (scene == 0 && !settings.open) {
+                                /* Strict binding: Left Analog X only acts in-game if explicitly bound in pad_binds or pad_binds_alt! */
                                 if (hg_settings_match_gamepad_button(&settings, pad_slot, cand, match_np_ax, &mhp, &mact) &&
                                     !(mact == HG_BIND_ACTIVATE && tc_grenade_3d)) {
                                     SDL_Event pev; memset(&pev, 0, sizeof(pev));
@@ -2007,8 +2046,10 @@ int main(int argc, char **argv) {
                         if (dir != 0) {
                             int cand = (dir > 0) ? HG_PAD_AXIS_LD : HG_PAD_AXIS_LU;
                             int mhp = 0, mact = -1;
-                            if (scene == 0 && !settings.open) {
-                                /* Strict binding: Left Analog Y only acts in-game if explicitly bound in pad_binds! */
+                            if (settings.open && settings.listening_for_pad) {
+                                hg_settings_handle_pad_button(&settings, &cfg, cand);
+                            } else if (scene == 0 && !settings.open) {
+                                /* Strict binding: Left Analog Y only acts in-game if explicitly bound in pad_binds or pad_binds_alt! */
                                 if (hg_settings_match_gamepad_button(&settings, pad_slot, cand, match_np_ax, &mhp, &mact) &&
                                     !(mact == HG_BIND_ACTIVATE && tc_grenade_3d)) {
                                     SDL_Event pev; memset(&pev, 0, sizeof(pev));
@@ -2035,7 +2076,9 @@ int main(int argc, char **argv) {
                         if (dir != 0) {
                             int cand = (dir > 0) ? HG_PAD_AXIS_RR : HG_PAD_AXIS_RL;
                             int mhp = 0, mact = -1;
-                            if (scene == 0 && !settings.open) {
+                            if (settings.open && settings.listening_for_pad) {
+                                hg_settings_handle_pad_button(&settings, &cfg, cand);
+                            } else if (scene == 0 && !settings.open) {
                                 if (hg_settings_match_gamepad_button(&settings, pad_slot, cand, match_np_ax, &mhp, &mact) &&
                                     !(mact == HG_BIND_ACTIVATE && tc_grenade_3d)) {
                                     SDL_Event pev; memset(&pev, 0, sizeof(pev));
@@ -2062,7 +2105,9 @@ int main(int argc, char **argv) {
                         if (dir != 0) {
                             int cand = (dir > 0) ? HG_PAD_AXIS_RD : HG_PAD_AXIS_RU;
                             int mhp = 0, mact = -1;
-                            if (scene == 0 && !settings.open) {
+                            if (settings.open && settings.listening_for_pad) {
+                                hg_settings_handle_pad_button(&settings, &cfg, cand);
+                            } else if (scene == 0 && !settings.open) {
                                 if (hg_settings_match_gamepad_button(&settings, pad_slot, cand, match_np_ax, &mhp, &mact) &&
                                     !(mact == HG_BIND_ACTIVATE && tc_grenade_3d)) {
                                     SDL_Event pev; memset(&pev, 0, sizeof(pev));
@@ -2237,9 +2282,12 @@ int main(int argc, char **argv) {
                     if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK || ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
                         int ghp_c = hg_settings_match_pad_human(&settings, pad_slot, match_np);
                         if (ghp_c >= 0) {
-                            int fbind_c = hg_settings_get_pad_bind(&settings, ghp_c, HG_BIND_ACTIVATE);
-                            bool l_y_fire = (fbind_c == HG_PAD_AXIS_LU || fbind_c == HG_PAD_AXIS_LD);
-                            bool r_y_fire = (fbind_c == HG_PAD_AXIS_RU || fbind_c == HG_PAD_AXIS_RD);
+                            int fbind_c     = hg_settings_get_pad_bind(&settings, ghp_c, HG_BIND_ACTIVATE);
+                            int fbind_alt_c = hg_settings_get_pad_bind_alt(&settings, ghp_c, HG_BIND_ACTIVATE);
+                            bool l_y_fire = (fbind_c == HG_PAD_AXIS_LU || fbind_c == HG_PAD_AXIS_LD ||
+                                             fbind_alt_c == HG_PAD_AXIS_LU || fbind_alt_c == HG_PAD_AXIS_LD);
+                            bool r_y_fire = (fbind_c == HG_PAD_AXIS_RU || fbind_c == HG_PAD_AXIS_RD ||
+                                             fbind_alt_c == HG_PAD_AXIS_RU || fbind_alt_c == HG_PAD_AXIS_RD);
                             bool match_stick_press = (l_y_fire && ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) ||
                                                      (r_y_fire && ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK);
                             if (match_stick_press) {
@@ -2293,8 +2341,11 @@ int main(int argc, char **argv) {
 
                         SDL_GameController *pad_dev = (pad_slot >= 0 && pad_slot < num_gamepads) ? pads[pad_slot] : NULL;
                         int fire_btn = hg_settings_get_pad_bind(&settings, hp, HG_BIND_ACTIVATE);
+                        int fire_alt = hg_settings_get_pad_bind_alt(&settings, hp, HG_BIND_ACTIVATE);
                         int fwd_btn  = hg_settings_get_pad_bind(&settings, hp, HG_BIND_FORWARD);
+                        int fwd_alt  = hg_settings_get_pad_bind_alt(&settings, hp, HG_BIND_FORWARD);
                         int back_btn = hg_settings_get_pad_bind(&settings, hp, HG_BIND_BACKWARD);
+                        int back_alt = hg_settings_get_pad_bind_alt(&settings, hp, HG_BIND_BACKWARD);
                         #define IS_PAD_BIND_DOWN(bcode) ( \
                             ((bcode) == HG_PAD_BTN_LT)  ? s_pad_lt_down[pad_slot] : \
                             ((bcode) == HG_PAD_BTN_RT)  ? s_pad_rt_down[pad_slot] : \
@@ -2308,9 +2359,9 @@ int main(int argc, char **argv) {
                             ((bcode) == HG_PAD_AXIS_RR) ? (s_pad_rx[pad_slot] >  14000) : \
                             (pad_dev && (bcode) >= 0 && (bcode) < SDL_CONTROLLER_BUTTON_MAX && \
                              SDL_GameControllerGetButton(pad_dev, (SDL_GameControllerButton)(bcode)) != 0))
-                        bool fire_held = IS_PAD_BIND_DOWN(fire_btn);
-                        bool fwd_held  = IS_PAD_BIND_DOWN(fwd_btn);
-                        bool back_held = IS_PAD_BIND_DOWN(back_btn);
+                        bool fire_held = IS_PAD_BIND_DOWN(fire_btn) || IS_PAD_BIND_DOWN(fire_alt);
+                        bool fwd_held  = IS_PAD_BIND_DOWN(fwd_btn)  || IS_PAD_BIND_DOWN(fwd_alt);
+                        bool back_held = IS_PAD_BIND_DOWN(back_btn) || IS_PAD_BIND_DOWN(back_alt);
                         #undef IS_PAD_BIND_DOWN
 
                         switch (act) {
@@ -3088,15 +3139,22 @@ int main(int argc, char **argv) {
             hg_audio_stop_music();
             hg_audio_stop_all_sfx();
             hg_audio_stop_ambient();
-            bool dirty_reload = false;
+            bool any_dirty = false;
+            bool step_dirty = false;
             int mres = run_setup_wizard_modal(ren, tex_game_large, fb_game_large, &cfg, true,
-                                              want_import_drop[0] ? want_import_drop : NULL, &dirty_reload);
-            while (mres != 0 && dirty_reload && !hg_importer_has_valid_assets(cfg.assets_root, NULL)) {
-                mres = run_setup_wizard_modal(ren, tex_game_large, fb_game_large, &cfg, false, NULL, &dirty_reload);
+                                              want_import_drop[0] ? want_import_drop : NULL, &step_dirty);
+            any_dirty |= step_dirty;
+            while (mres != 0 && !hg_importer_has_valid_assets(cfg.assets_root, NULL)) {
+                step_dirty = false;
+                mres = run_setup_wizard_modal(ren, tex_game_large, fb_game_large, &cfg, false, NULL, &step_dirty);
+                any_dirty |= step_dirty;
             }
             if (mres == 0) {
                 running = false;
-            } else if (dirty_reload) {
+            } else if (any_dirty) {
+                settings.open = false;
+                fade_dir = 0; fade_alpha = 0; fade_target = -1; last_drawn_tex = NULL;
+                memset(&lv_anim, 0, sizeof(lv_anim));
                 hg_audio_stop_music();
                 hg_audio_stop_all_sfx();
                 hg_audio_stop_ambient();
@@ -3352,13 +3410,20 @@ int main(int argc, char **argv) {
                             continue;
                         }
 
-                        int fbind = hg_settings_get_pad_bind(&settings, ghp, HG_BIND_ACTIVATE);
+                        int fbind     = hg_settings_get_pad_bind(&settings, ghp, HG_BIND_ACTIVATE);
+                        int fbind_alt = hg_settings_get_pad_bind_alt(&settings, ghp, HG_BIND_ACTIVATE);
                         int amt = 0;
                         int8_t stick_id = 0; /* 1 = Left Analog Y-Axis (L3 throws), 2 = Right Analog Y-Axis (R3 throws) */
-                        if (fbind == HG_PAD_AXIS_LU)      { amt = (s_pad_ly[g] < 0) ? -s_pad_ly[g] : 0; stick_id = 1; }
-                        else if (fbind == HG_PAD_AXIS_LD) { amt = (s_pad_ly[g] > 0) ?  s_pad_ly[g] : 0; stick_id = 1; }
-                        else if (fbind == HG_PAD_AXIS_RU) { amt = (s_pad_ry[g] < 0) ? -s_pad_ry[g] : 0; stick_id = 2; }
-                        else if (fbind == HG_PAD_AXIS_RD) { amt = (s_pad_ry[g] > 0) ?  s_pad_ry[g] : 0; stick_id = 2; }
+                        if (fbind == HG_PAD_AXIS_LU)           { amt = (s_pad_ly[g] < 0) ? -s_pad_ly[g] : 0; stick_id = 1; }
+                        else if (fbind == HG_PAD_AXIS_LD)      { amt = (s_pad_ly[g] > 0) ?  s_pad_ly[g] : 0; stick_id = 1; }
+                        else if (fbind == HG_PAD_AXIS_RU)      { amt = (s_pad_ry[g] < 0) ? -s_pad_ry[g] : 0; stick_id = 2; }
+                        else if (fbind == HG_PAD_AXIS_RD)      { amt = (s_pad_ry[g] > 0) ?  s_pad_ry[g] : 0; stick_id = 2; }
+                        if (stick_id == 0) {
+                            if (fbind_alt == HG_PAD_AXIS_LU)      { amt = (s_pad_ly[g] < 0) ? -s_pad_ly[g] : 0; stick_id = 1; }
+                            else if (fbind_alt == HG_PAD_AXIS_LD) { amt = (s_pad_ly[g] > 0) ?  s_pad_ly[g] : 0; stick_id = 1; }
+                            else if (fbind_alt == HG_PAD_AXIS_RU) { amt = (s_pad_ry[g] < 0) ? -s_pad_ry[g] : 0; stick_id = 2; }
+                            else if (fbind_alt == HG_PAD_AXIS_RD) { amt = (s_pad_ry[g] > 0) ?  s_pad_ry[g] : 0; stick_id = 2; }
+                        }
 
                         if (stick_id != 0 && amt >= 4500) {
                             int dist = (amt < 11500) ? 0 : ((amt < 18500) ? 1 : ((amt < 25500) ? 2 : 3));

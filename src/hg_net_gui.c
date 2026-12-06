@@ -142,15 +142,11 @@ void hg_net_gui_render(const HG_NetState *net, const HG_Config *cfg,
         "Checks # of players match", "Verifie le nombre de joueurs", "Pruft Spieleranzahl",
         "Verifica numero giocatori", "Verifica num. de jugadores", "Oyuncu sayisi eslesmeli"
     };
-    static const char * const k_lby_hdr[6] = {
-        "LOBBY (%d/4)         NAME                 ROLE       STATUS",
-        "SALON (%d/4)         NOM                  ROLE       STATUT",
-        "LOBBY (%d/4)         NAME                 ROLLE      STATUS",
-        "LOBBY (%d/4)         NOME                 RUOLO      STATO",
-        "SALA (%d/4)          NOMBRE               ROL        ESTADO",
-        "LOBI (%d/4)          ISIM                 ROL        DURUM"
-    };
-    static const char * const k_you_tag[6]  = { " (You)", " (Vous)", " (Du) ", " (Tu) ", " (Tu) ", " (Sen)" };
+    static const char * const k_lby_col_lobby[6] = { "LOBBY (%d/4)", "SALON (%d/4)", "LOBBY (%d/4)", "SALA (%d/4)", "SALA (%d/4)", "LOBI (%d/4)" };
+    static const char * const k_lby_col_name[6]  = { "NAME", "NOM", "NAME", "NOME", "NOMBRE", "ISIM" };
+    static const char * const k_lby_col_role[6]  = { "ROLE", "ROLE", "ROLLE", "RUOLO", "ROL", "ROL" };
+    static const char * const k_lby_col_stat[6]  = { "STATUS", "STATUT", "STATUS", "STATO", "ESTADO", "DURUM" };
+    static const char * const k_you_tag[6]  = { " (You)", " (Vous)", " (Du)", " (Tu)", " (Tu)", " (Sen)" };
     static const char * const k_open_sl[6]  = { "--- Open Slot ---", "--- Emplacement Libre ---", "--- Freier Platz ---", "--- Slot Libero ---", "--- Ranura Libre ---", "--- Bos Slot ---" };
     static const char * const k_rdy_on[6]   = { "Ready: ON", "Pret: OUI", "Bereit: JA", "Pronto: SI", "Listo: SI", "Hazir: ACIK" };
     static const char * const k_rdy_off[6]  = { "Ready: OFF", "Pret: NON", "Bereit: NEIN", "Pronto: NO", "Listo: NO", "Hazir: KAPALI" };
@@ -350,21 +346,29 @@ void hg_net_gui_render(const HG_NetState *net, const HG_Config *cfg,
                 }
             }
 
-            /* 4-Player Lobby Table */
-            snprintf(line, sizeof(line), k_lby_hdr[L], net->num_players);
-            hg_blit_text(&scanv, &sf, (const uint8_t *)line, phrasebook, 36, 111, 0x8F, 1, 0);
+            /* 4-Player Lobby Table (fixed pixel column X-coordinates across all proportional fonts & languages) */
+            snprintf(line, sizeof(line), k_lby_col_lobby[L], net->num_players);
+            hg_blit_text(&scanv, &sf, (const uint8_t *)line,              phrasebook,  36, 111, 0x8F, 1, 0);
+            hg_blit_text(&scanv, &sf, (const uint8_t *)k_lby_col_name[L],  phrasebook, 156, 111, 0x8F, 1, 0);
+            hg_blit_text(&scanv, &sf, (const uint8_t *)k_lby_col_role[L],  phrasebook, 368, 111, 0x8F, 1, 0);
+            hg_blit_text(&scanv, &sf, (const uint8_t *)k_lby_col_stat[L],  phrasebook, 468, 111, 0x8F, 1, 0);
             for (int s = 0; s < 4; s++) {
                 int16_t ry = (int16_t)(123 + s * 11 + (s / 2));
                 const HG_NetSlot *ns = &net->slots[s];
                 if (ns->occupied) {
-                    snprintf(line, sizeof(line), "P%d%-7s  %-15.15s   %-8s   %s",
-                             s + 1, (s == net->local_slot) ? k_you_tag[L] : "      ",
-                             ns->name, (s == 0) ? k_role_host[L] : k_role_client[L],
-                             ns->ready ? k_st_ready[L] : k_st_wait[L]);
+                    char slot_txt[24], name_txt[20];
+                    snprintf(slot_txt, sizeof(slot_txt), "P%d%s", s + 1, (s == net->local_slot) ? k_you_tag[L] : "");
+                    snprintf(name_txt, sizeof(name_txt), "%.15s", ns->name);
+                    hg_blit_text(&scanv, &sf, (const uint8_t *)slot_txt,                              phrasebook,  36, ry, 0x8F, 1, 0);
+                    hg_blit_text(&scanv, &sf, (const uint8_t *)name_txt,                              phrasebook, 156, ry, 0x8F, 1, 0);
+                    hg_blit_text(&scanv, &sf, (const uint8_t *)((s == 0) ? k_role_host[L] : k_role_client[L]), phrasebook, 368, ry, 0x8F, 1, 0);
+                    hg_blit_text(&scanv, &sf, (const uint8_t *)(ns->ready ? k_st_ready[L] : k_st_wait[L]),     phrasebook, 468, ry, 0x8F, 1, 0);
                 } else {
-                    snprintf(line, sizeof(line), "P%d         %s", s + 1, k_open_sl[L]);
+                    char slot_txt[16];
+                    snprintf(slot_txt, sizeof(slot_txt), "P%d", s + 1);
+                    hg_blit_text(&scanv, &sf, (const uint8_t *)slot_txt,     phrasebook,  36, ry, 0x8F, 1, 0);
+                    hg_blit_text(&scanv, &sf, (const uint8_t *)k_open_sl[L], phrasebook, 156, ry, 0x8F, 1, 0);
                 }
-                hg_blit_text(&scanv, &sf, (const uint8_t *)line, phrasebook, 36, ry, 0x8F, 1, 0);
             }
 
             /* Bottom Buttons (centered horizontally inside boxes: ctrl 8 at x=24..198, ctrl 9 at x=208..432, ctrl 10 at x=442..614) */
@@ -447,6 +451,14 @@ void hg_net_gui_render(const HG_NetState *net, const HG_Config *cfg,
                         "Disconnesso dal server - Ritorno alla Lobby.",
                         "Desconectado del servidor - De vuelta a la Sala.",
                         "Sunucuyla baglanti kesildi - Lobiye donuldu."
+                    }},
+                    {{
+                        "Connection timed out - Returned to Lobby.",
+                        "Delai de connexion expire - Retour au salon.",
+                        "Zeituberschreitung - Zuruck zur Lobby.",
+                        "Connessione scaduta - Ritorno alla Lobby.",
+                        "Tiempo de espera agotado - De vuelta a la Sala.",
+                        "Baglanti zaman asimina ugradi - Lobiye donuldu."
                     }},
                     {{
                         "Mission Completed! Returned to Lobby.",
@@ -676,6 +688,7 @@ static int trigger_start_game(HG_NetState *net) {
         net->chsel_cursor[i]      = 0;
     }
     host_broadcast_lobby(net);
+    net->session_num_players = net->num_players;
     uint8_t dummy = 1;
     broadcast_packet(net, HG_NMSG_START_CHSEL, &dummy, 1, -1);
     return HG_NET_ACT_START_CHSEL;

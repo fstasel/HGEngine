@@ -10,6 +10,7 @@
 #define HG_SAVE_MAGIC      0x48475338U /* "HGS8" - Named save slot with map name, timestamp & num_players */
 
 /* Virtual gamepad trigger & analog stick IDs for bindings */
+#define HG_PAD_UNASSIGNED (-1)
 #define HG_PAD_BTN_LT      100
 #define HG_PAD_BTN_RT      101
 #define HG_PAD_AXIS_LU     102
@@ -98,6 +99,7 @@ typedef struct {
     int               selected_row;
     int               keys_profile;     /* 0..3 = Player 1..4, 4 = Common & P1 Char Shortcuts */
     int               pad_profile;      /* 0..3 = Player 1..4 Gamepad profile */
+    int               pad_edit_col;     /* 0 = Primary slot, 1 = Alternate slot on HG_OPT_GAMEPAD */
     bool              listening_for_key;/* Waiting for next keypress to rebind */
     bool              listening_for_pad;/* Waiting for next gamepad button/trigger to rebind */
     int               save_slot;        /* 0..HG_MAX_SAVE_SLOTS-1 */
@@ -106,8 +108,9 @@ typedef struct {
     int               num_gamepads;
 
     HG_CtrlType       player_ctrl[4];
-    int               key_binds[4][HG_BIND_COUNT]; /* Individual per-player SDL_Keycode bindings */
-    int               pad_binds[4][HG_BIND_COUNT]; /* Individual per-player SDL_GameControllerButton / LT / RT bindings */
+    int               key_binds[4][HG_BIND_COUNT];     /* Individual per-player SDL_Keycode bindings */
+    int               pad_binds[4][HG_BIND_COUNT];     /* Primary per-player gamepad button/trigger/axis bindings */
+    int               pad_binds_alt[4][HG_BIND_COUNT]; /* Optional alternate per-player gamepad bindings (-1 = unassigned) */
     int               p1_char_keys[4];             /* Player 1 direct char select shortcuts (default 1..4) */
     int               quick_save_key;              /* Common Quick Save to Slot 1 shortcut (default F5) */
     int               quick_load_key;              /* Common Quick Load from Slot 1 shortcut (default F9) */
@@ -138,6 +141,8 @@ int  hg_settings_get_pad_owner_strict(const HG_SettingsUI *ui, int pad_slot, int
 bool hg_settings_match_gamepad_button(const HG_SettingsUI *ui, int pad_slot, int pad_btn, int num_players,
                                       int *out_human_p, int *out_action);
 int  hg_settings_get_pad_bind(const HG_SettingsUI *ui, int human_p, int bind_action);
+int  hg_settings_get_pad_bind_alt(const HG_SettingsUI *ui, int human_p, int bind_action);
+bool hg_settings_pad_action_uses_input(const HG_SettingsUI *ui, int human_p, int bind_action, int pad_btn);
 int  hg_settings_handle_pad_button(HG_SettingsUI *ui, HG_Config *cfg, int pad_btn);
 
 /* Return 4-bit mask (bits 0..3) of characters controllable by pointer (Mouse / Mouse+Keys / Touch) */

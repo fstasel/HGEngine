@@ -60,12 +60,14 @@ typedef struct {
 #define HG_NMSG_GOTO_WMAP       16
 #define HG_NMSG_WORLD_SYNC_RLE  17
 #define HG_NMSG_STATUS_MSG      18
+#define HG_NMSG_PING            19
 
 typedef struct {
     bool              active;           /* True when hosting or connected to a host */
     bool              is_host;          /* True if host (slot 0), false if client */
     int               local_slot;       /* 0..3 player slot owned by this instance */
     int               num_players;      /* 1..4 active connected players */
+    int               session_num_players; /* Latched player count at match start/load for disconnect auto-save */
     bool              remote_paused;    /* True when any peer has opened Options (Esc) */
     int               paused_by_slot;   /* Slot index (0..3) that paused the game, or -1 */
     bool              local_opt_open;   /* Last sent local settings.open state */
@@ -147,6 +149,8 @@ typedef struct {
     int               host_fd;                      /* Used by client */
     int               udp_fd;                       /* Non-blocking UDP discovery socket */
     uint32_t          last_beacon_ms;
+    uint32_t          last_tx_ms;
+    uint32_t          last_rx_ms[HG_NET_MAX_PEERS];
 
     /* Per-socket stream assembly buffers */
 #define HG_NET_RX_CAP 1048576

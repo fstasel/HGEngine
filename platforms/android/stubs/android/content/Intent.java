@@ -8,6 +8,7 @@ public class Intent {
     public static final String CATEGORY_OPENABLE = "android.intent.category.OPENABLE";
     public static final String EXTRA_ALLOW_MULTIPLE = "android.intent.extra.ALLOW_MULTIPLE";
     public static final int FLAG_GRANT_READ_URI_PERMISSION = 0x00000001;
+    public static final int FLAG_GRANT_PREFIX_URI_PERMISSION = 0x00000080;
 
     public Intent() {}
     public Intent(String action) {}

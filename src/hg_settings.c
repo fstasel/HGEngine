@@ -96,7 +96,24 @@ static const int k_default_pad_binds[HG_BIND_COUNT] = {
     SDL_CONTROLLER_BUTTON_BACK           /* HG_BIND_FOLLOW_MODE  */
 };
 
+static const int k_default_pad_binds_alt[HG_BIND_COUNT] = {
+    SDL_CONTROLLER_BUTTON_DPAD_UP,    /* HG_BIND_FORWARD      (Simultaneous D-Pad Up)    */
+    SDL_CONTROLLER_BUTTON_DPAD_DOWN,  /* HG_BIND_BACKWARD     (Simultaneous D-Pad Down)  */
+    SDL_CONTROLLER_BUTTON_DPAD_LEFT,  /* HG_BIND_TURN_LEFT    (Simultaneous D-Pad Left)  */
+    SDL_CONTROLLER_BUTTON_DPAD_RIGHT, /* HG_BIND_TURN_RIGHT   (Simultaneous D-Pad Right) */
+    HG_PAD_UNASSIGNED,                /* HG_BIND_STRAFE_LEFT  */
+    HG_PAD_UNASSIGNED,                /* HG_BIND_STRAFE_RIGHT */
+    HG_PAD_UNASSIGNED,                /* HG_BIND_ACTIVATE     */
+    HG_PAD_UNASSIGNED,                /* HG_BIND_RELOAD       */
+    HG_PAD_UNASSIGNED,                /* HG_BIND_CYCLE_HUD    */
+    HG_PAD_UNASSIGNED,                /* HG_BIND_PICKUP       */
+    HG_PAD_UNASSIGNED,                /* HG_BIND_DROP         */
+    HG_PAD_UNASSIGNED,                /* HG_BIND_NEXT_MERC    */
+    HG_PAD_UNASSIGNED                 /* HG_BIND_FOLLOW_MODE  */
+};
+
 static const char *pad_button_short_name(int btn) {
+    if (btn < 0) return "---";
     switch (btn) {
         case SDL_CONTROLLER_BUTTON_A:             return "A / Cross";
         case SDL_CONTROLLER_BUTTON_B:             return "B / Circle";
@@ -105,8 +122,8 @@ static const char *pad_button_short_name(int btn) {
         case SDL_CONTROLLER_BUTTON_BACK:          return "Back / Select";
         case SDL_CONTROLLER_BUTTON_GUIDE:         return "Guide";
         case SDL_CONTROLLER_BUTTON_START:         return "Start";
-        case SDL_CONTROLLER_BUTTON_LEFTSTICK:     return "L-Stick (L3)";
-        case SDL_CONTROLLER_BUTTON_RIGHTSTICK:    return "R-Stick (R3)";
+        case SDL_CONTROLLER_BUTTON_LEFTSTICK:     return "L3 Click";
+        case SDL_CONTROLLER_BUTTON_RIGHTSTICK:    return "R3 Click";
         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  return "LB / L1";
         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "RB / R1";
         case SDL_CONTROLLER_BUTTON_DPAD_UP:       return "D-Pad Up";
@@ -115,14 +132,14 @@ static const char *pad_button_short_name(int btn) {
         case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:    return "D-Pad Right";
         case HG_PAD_BTN_LT:                       return "LT / L2";
         case HG_PAD_BTN_RT:                       return "RT / R2";
-        case HG_PAD_AXIS_LU:                      return "L-Analog Y+ (Up)";
-        case HG_PAD_AXIS_LD:                      return "L-Analog Y- (Down)";
-        case HG_PAD_AXIS_LL:                      return "L-Analog X- (Left)";
-        case HG_PAD_AXIS_LR:                      return "L-Analog X+ (Right)";
-        case HG_PAD_AXIS_RU:                      return "R-Analog Y+ (Up)";
-        case HG_PAD_AXIS_RD:                      return "R-Analog Y- (Down)";
-        case HG_PAD_AXIS_RL:                      return "R-Analog X- (Left)";
-        case HG_PAD_AXIS_RR:                      return "R-Analog X+ (Right)";
+        case HG_PAD_AXIS_LU:                      return "L-Stick Up";
+        case HG_PAD_AXIS_LD:                      return "L-Stick Down";
+        case HG_PAD_AXIS_LL:                      return "L-Stick Left";
+        case HG_PAD_AXIS_LR:                      return "L-Stick Right";
+        case HG_PAD_AXIS_RU:                      return "R-Stick Up";
+        case HG_PAD_AXIS_RD:                      return "R-Stick Down";
+        case HG_PAD_AXIS_RL:                      return "R-Stick Left";
+        case HG_PAD_AXIS_RR:                      return "R-Stick Right";
         default:                                  return "Pad Btn";
     }
 }
@@ -257,6 +274,7 @@ void hg_settings_save_config(const HG_SettingsUI *ui, const HG_Config *cfg) {
         }
         for (int k = 0; k < HG_BIND_COUNT; k++) {
             fprintf(f, "gbind_%d_%d=%d\n", p, k, ui->pad_binds[p][k]);
+            fprintf(f, "gbind_alt_%d_%d=%d\n", p, k, ui->pad_binds_alt[p][k]);
         }
     }
     fclose(f);
@@ -322,6 +340,17 @@ static void hg_settings_load_config(HG_SettingsUI *ui, HG_Config *cfg) {
                 int val = atoi(eq + 1);
                 if (p >= 0 && p < 4 && k >= 0 && k < HG_BIND_COUNT && val != 0) ui->key_binds[p][k] = val;
             }
+        } else if (strncmp(line, "gbind_alt_", 10) == 0) {
+            int p = atoi(line + 10);
+            const char *us = strchr(line + 10, '_');
+            const char *eq = us ? strchr(us + 1, '=') : NULL;
+            if (us && eq) {
+                int k = atoi(us + 1);
+                int val = atoi(eq + 1);
+                if (p >= 0 && p < 4 && k >= 0 && k < HG_BIND_COUNT && val >= HG_PAD_UNASSIGNED && val < 256) {
+                    ui->pad_binds_alt[p][k] = val;
+                }
+            }
         } else if (strncmp(line, "gbind_", 6) == 0) {
             int p = atoi(line + 6);
             const char *us = strchr(line + 6, '_');
@@ -364,6 +393,24 @@ static void hg_settings_load_config(HG_SettingsUI *ui, HG_Config *cfg) {
                     break;
                 }
             }
+        }
+    }
+
+    /* Remove any duplicate conflict between primary pad_binds and pad_binds_alt per player */
+    for (int p = 0; p < 4; p++) {
+        for (int k = 0; k < HG_BIND_COUNT; k++) {
+            int alt = ui->pad_binds_alt[p][k];
+            if (alt < 0) continue;
+            bool dup = false;
+            for (int m = 0; m < HG_BIND_COUNT; m++) {
+                if (ui->pad_binds[p][m] == alt) { dup = true; break; }
+            }
+            if (!dup) {
+                for (int m = 0; m < k; m++) {
+                    if (ui->pad_binds_alt[p][m] == alt) { dup = true; break; }
+                }
+            }
+            if (dup) ui->pad_binds_alt[p][k] = HG_PAD_UNASSIGNED;
         }
     }
 }
@@ -424,7 +471,8 @@ void hg_settings_reset_gamepad(HG_SettingsUI *ui, const HG_Config *cfg) {
     if (!ui) return;
     for (int p = 0; p < 4; p++) {
         for (int k = 0; k < HG_BIND_COUNT; k++) {
-            ui->pad_binds[p][k] = k_default_pad_binds[k];
+            ui->pad_binds[p][k]     = k_default_pad_binds[k];
+            ui->pad_binds_alt[p][k] = k_default_pad_binds_alt[k];
         }
     }
     hg_settings_save_config(ui, cfg);
@@ -444,8 +492,9 @@ void hg_settings_init(HG_SettingsUI *ui, HG_Config *cfg) {
     for (int p = 0; p < 4; p++) {
         ui->p1_char_keys[p] = k_default_p1_chars[p];
         for (int k = 0; k < HG_BIND_COUNT; k++) {
-            ui->key_binds[p][k] = k_default_keys[p][k];
-            ui->pad_binds[p][k] = k_default_pad_binds[k];
+            ui->key_binds[p][k]     = k_default_keys[p][k];
+            ui->pad_binds[p][k]     = k_default_pad_binds[k];
+            ui->pad_binds_alt[p][k] = k_default_pad_binds_alt[k];
         }
     }
     ui->quick_save_key = SDLK_F5;
@@ -516,14 +565,20 @@ int hg_settings_match_pad_human(const HG_SettingsUI *ui, int pad_slot, int num_p
     return hg_settings_get_pad_owner_strict(ui, pad_slot, num_players);
 }
 
+bool hg_settings_pad_action_uses_input(const HG_SettingsUI *ui, int human_p, int bind_action, int pad_btn) {
+    if (!ui || pad_btn < 0 || human_p < 0 || human_p >= 4 || bind_action < 0 || bind_action >= HG_BIND_COUNT) return false;
+    return (ui->pad_binds[human_p][bind_action] == pad_btn) ||
+           (ui->pad_binds_alt[human_p][bind_action] == pad_btn);
+}
+
 bool hg_settings_match_gamepad_button(const HG_SettingsUI *ui, int pad_slot, int pad_btn, int num_players,
                                       int *out_human_p, int *out_action) {
-    if (!ui || !out_human_p || !out_action) return false;
+    if (!ui || pad_btn < 0 || !out_human_p || !out_action) return false;
     int matched_hp = hg_settings_match_pad_human(ui, pad_slot, num_players);
     if (matched_hp < 0) return false;
 
     for (int k = 0; k < HG_BIND_COUNT; k++) {
-        if (ui->pad_binds[matched_hp][k] == pad_btn) {
+        if (hg_settings_pad_action_uses_input(ui, matched_hp, k, pad_btn)) {
             *out_human_p = matched_hp;
             *out_action  = k;
             return true;
@@ -533,8 +588,13 @@ bool hg_settings_match_gamepad_button(const HG_SettingsUI *ui, int pad_slot, int
 }
 
 int hg_settings_get_pad_bind(const HG_SettingsUI *ui, int human_p, int bind_action) {
-    if (!ui || human_p < 0 || human_p >= 4 || bind_action < 0 || bind_action >= HG_BIND_COUNT) return -1;
+    if (!ui || human_p < 0 || human_p >= 4 || bind_action < 0 || bind_action >= HG_BIND_COUNT) return HG_PAD_UNASSIGNED;
     return ui->pad_binds[human_p][bind_action];
+}
+
+int hg_settings_get_pad_bind_alt(const HG_SettingsUI *ui, int human_p, int bind_action) {
+    if (!ui || human_p < 0 || human_p >= 4 || bind_action < 0 || bind_action >= HG_BIND_COUNT) return HG_PAD_UNASSIGNED;
+    return ui->pad_binds_alt[human_p][bind_action];
 }
 
 int hg_settings_handle_pad_button(HG_SettingsUI *ui, HG_Config *cfg, int pad_btn) {
@@ -546,22 +606,39 @@ int hg_settings_handle_pad_button(HG_SettingsUI *ui, HG_Config *cfg, int pad_btn
     }
     int idx = ui->selected_row - 1;
     int p   = (ui->pad_profile >= 0 && ui->pad_profile < 4) ? ui->pad_profile : 0;
+    int col = (ui->pad_edit_col == 1) ? 1 : 0;
+    int L   = (cfg && (int)cfg->language >= 0 && (int)cfg->language < HG_LANG_COUNT) ? (int)cfg->language : 0;
     if (idx >= 0 && idx < HG_BIND_COUNT) {
-        int old_b = ui->pad_binds[p][idx];
+        if (col == 1 && ui->pad_binds_alt[p][idx] == pad_btn) {
+            /* Pressing the same input again on an Alternate slot clears it cleanly (gamepads without keyboard) */
+            ui->pad_binds_alt[p][idx] = HG_PAD_UNASSIGNED;
+            char msg[80];
+            snprintf(msg, sizeof(msg), "P%d %s (Alt) -> ---", p + 1, k_bind_names[L][idx]);
+            hg_settings_set_status(ui, msg);
+            hg_settings_save_config(ui, cfg);
+            hg_audio_play_sfx(HG_SFX_BANK_CHIP, 7, 1, 56, 200, 0);
+            ui->listening_for_pad = false;
+            return HG_SET_ACT_NONE;
+        }
+        int old_b = (col == 0) ? ui->pad_binds[p][idx] : ui->pad_binds_alt[p][idx];
         for (int k = 0; k < HG_BIND_COUNT; k++) {
-            if (k != idx && ui->pad_binds[p][k] == pad_btn) {
-                ui->pad_binds[p][k] = old_b;
+            if ((col != 0 || k != idx) && ui->pad_binds[p][k] == pad_btn) {
+                ui->pad_binds[p][k] = (old_b >= 0) ? old_b : k_default_pad_binds[k];
+            }
+            if ((col != 1 || k != idx) && ui->pad_binds_alt[p][k] == pad_btn) {
+                ui->pad_binds_alt[p][k] = HG_PAD_UNASSIGNED;
             }
         }
-        ui->pad_binds[p][idx] = pad_btn;
-        int L = (cfg && (int)cfg->language >= 0 && (int)cfg->language < HG_LANG_COUNT) ? (int)cfg->language : 0;
+        if (col == 0) ui->pad_binds[p][idx] = pad_btn;
+        else          ui->pad_binds_alt[p][idx] = pad_btn;
+
         char msg[80];
         if (idx == HG_BIND_ACTIVATE && (pad_btn == HG_PAD_AXIS_LU || pad_btn == HG_PAD_AXIS_LD)) {
-            snprintf(msg, sizeof(msg), "P%d %s -> %s (Grenade: L-Stick Press)", p + 1, k_bind_names[L][idx], pad_button_short_name(pad_btn));
+            snprintf(msg, sizeof(msg), "P%d %s%s -> %s (Gren: L3)", p + 1, k_bind_names[L][idx], col ? " (Alt)" : "", pad_button_short_name(pad_btn));
         } else if (idx == HG_BIND_ACTIVATE && (pad_btn == HG_PAD_AXIS_RU || pad_btn == HG_PAD_AXIS_RD)) {
-            snprintf(msg, sizeof(msg), "P%d %s -> %s (Grenade: R-Stick Press)", p + 1, k_bind_names[L][idx], pad_button_short_name(pad_btn));
+            snprintf(msg, sizeof(msg), "P%d %s%s -> %s (Gren: R3)", p + 1, k_bind_names[L][idx], col ? " (Alt)" : "", pad_button_short_name(pad_btn));
         } else {
-            snprintf(msg, sizeof(msg), "P%d %s -> %s", p + 1, k_bind_names[L][idx], pad_button_short_name(pad_btn));
+            snprintf(msg, sizeof(msg), "P%d %s%s -> %s", p + 1, k_bind_names[L][idx], col ? " (Alt)" : "", pad_button_short_name(pad_btn));
         }
         hg_settings_set_status(ui, msg);
         hg_settings_save_config(ui, cfg);
@@ -768,6 +845,9 @@ static int adjust_row(HG_SettingsUI *ui, HG_Config *cfg, int delta) {
         if (ui->selected_row == 0) {
             ui->pad_profile = (ui->pad_profile + delta + 4) % 4;
             hg_audio_play_sfx(HG_SFX_BANK_CHIP, 7, 1, 56, 200, 0);
+        } else if (ui->selected_row >= 1 && ui->selected_row <= HG_BIND_COUNT) {
+            ui->pad_edit_col = (ui->pad_edit_col == 0) ? 1 : 0;
+            hg_audio_play_sfx(HG_SFX_BANK_CHIP, 7, 1, 48, 220, 0);
         }
     } else if (ui->page == HG_OPT_SAVELOAD) {
         int nbtn = ui->load_only ? 2 : 4;
@@ -841,7 +921,17 @@ int hg_settings_handle_key(HG_SettingsUI *ui, HG_Config *cfg, int sym) {
     if (!ui || !ui->open) return HG_SET_ACT_NONE;
 
     if (ui->listening_for_pad) {
-        if (sym == SDLK_ESCAPE || sym == SDLK_BACKSPACE) {
+        if (ui->pad_edit_col == 1 && (sym == SDLK_DELETE || sym == SDLK_BACKSPACE)) {
+            int idx = ui->selected_row - 1;
+            int p   = (ui->pad_profile >= 0 && ui->pad_profile < 4) ? ui->pad_profile : 0;
+            if (idx >= 0 && idx < HG_BIND_COUNT) {
+                ui->pad_binds_alt[p][idx] = HG_PAD_UNASSIGNED;
+                hg_settings_save_config(ui, cfg);
+                hg_settings_set_status(ui, "Alternate binding cleared");
+                hg_audio_play_sfx(HG_SFX_BANK_CHIP, 7, 1, 56, 200, 0);
+            }
+            ui->listening_for_pad = false;
+        } else if (sym == SDLK_ESCAPE || sym == SDLK_BACKSPACE) {
             ui->listening_for_pad = false;
             hg_settings_set_status(ui, "Rebind cancelled");
         }
@@ -903,6 +993,17 @@ int hg_settings_handle_key(HG_SettingsUI *ui, HG_Config *cfg, int sym) {
         case SDLK_RIGHT:
         case SDLK_d:
             return adjust_row(ui, cfg, +1);
+        case SDLK_DELETE:
+            if (ui->page == HG_OPT_GAMEPAD && ui->pad_edit_col == 1 &&
+                ui->selected_row >= 1 && ui->selected_row <= HG_BIND_COUNT) {
+                int idx = ui->selected_row - 1;
+                int p   = (ui->pad_profile >= 0 && ui->pad_profile < 4) ? ui->pad_profile : 0;
+                ui->pad_binds_alt[p][idx] = HG_PAD_UNASSIGNED;
+                hg_settings_save_config(ui, cfg);
+                hg_settings_set_status(ui, "Alternate binding cleared");
+                hg_audio_play_sfx(HG_SFX_BANK_CHIP, 7, 1, 56, 200, 0);
+            }
+            return HG_SET_ACT_NONE;
         case SDLK_RETURN:
         case SDLK_SPACE:
             if (ui->page == HG_OPT_MAIN) {
@@ -931,7 +1032,9 @@ int hg_settings_handle_key(HG_SettingsUI *ui, HG_Config *cfg, int sym) {
                     return adjust_row(ui, cfg, +1);
                 } else if (ui->selected_row >= 1 && ui->selected_row <= HG_BIND_COUNT) {
                     ui->listening_for_pad = true;
-                    hg_settings_set_status(ui, "Press any gamepad button/trigger (ESC/Start cancels)");
+                    hg_settings_set_status(ui, (ui->pad_edit_col == 1)
+                        ? "Press pad btn/stick (Del/same btn clears, ESC/Start cancels)"
+                        : "Press any gamepad button/trigger (ESC/Start cancels)");
                     hg_audio_play_sfx(HG_SFX_BANK_CHIP, 7, 1, 56, 160, 0);
                 } else if (ui->selected_row == HG_BIND_COUNT + 1) {
                     hg_settings_reset_gamepad(ui, cfg);
@@ -1002,7 +1105,13 @@ void hg_settings_handle_hover(HG_SettingsUI *ui, int x640, int y420) {
             int start_y = is_common ? 126 : 116;
             for (int i = 0; i < nb; i++) {
                 int ry = start_y + i * step_y;
-                if (y420 >= ry - 2 && y420 < ry + step_y - 1) { ui->selected_row = i + 1; break; }
+                if (y420 >= ry - 2 && y420 < ry + step_y - 1) {
+                    ui->selected_row = i + 1;
+                    if (ui->page == HG_OPT_GAMEPAD) {
+                        ui->pad_edit_col = (x640 >= 452) ? 1 : 0;
+                    }
+                    break;
+                }
             }
         }
     } else if (ui->page == HG_OPT_SAVELOAD) {
@@ -1101,8 +1210,11 @@ int hg_settings_handle_click(HG_SettingsUI *ui, HG_Config *cfg, int x640, int y4
             if (y420 >= ry - 2 && y420 < ry + step_y - 1) {
                 ui->selected_row = i + 1;
                 if (is_pad) {
+                    ui->pad_edit_col = (x640 >= 452) ? 1 : 0;
                     ui->listening_for_pad = true;
-                    hg_settings_set_status(ui, "Press any gamepad button/trigger (ESC/Start cancels)");
+                    hg_settings_set_status(ui, (ui->pad_edit_col == 1)
+                        ? "Press pad btn/stick (Del/same btn clears, ESC/Start cancels)"
+                        : "Press any gamepad button/trigger (ESC/Start cancels)");
                 } else {
                     ui->listening_for_key = true;
                     hg_settings_set_status(ui, "Press any key to bind (ESC cancels)");
@@ -1405,7 +1517,7 @@ void hg_settings_render(const HG_SettingsUI *ui, const HG_Config *cfg,
                 "PRESS KEY...", "APPUYEZ...", "TASTE...", "PREMI TASTO...", "PULSE TECLA...", "TUSA BASIN..."
             };
             static const char * const k_press_p[6] = {
-                "PRESS BUTTON...", "BOUTON...", "TASTE...", "PREMI PULS...", "PULSE BOTON...", "DUGMEYE BASIN..."
+                "PRESS PAD...", "BOUTON...", "TASTE...", "PREMI...", "BOTON...", "BASIN..."
             };
             static const char * const k_rst_k[6] = {
                 "Reset All Keys", "Reinit. Touches", "Tasten Reset",
@@ -1420,8 +1532,18 @@ void hg_settings_render(const HG_SettingsUI *ui, const HG_Config *cfg,
             };
             char prof_txt[64];
             int prof_idx = is_pad ? (ui->pad_profile % 4) : (ui->keys_profile % 5);
-            snprintf(prof_txt, sizeof(prof_txt), k_prof_fmt[L], k_profile_names[L][prof_idx]);
-            hg_blit_text(&canvas, &sf, (const uint8_t *)prof_txt, phrasebook, 64, 93, 0x1F, 1, 0);
+            if (is_pad) {
+                static const char * const k_pad_pf[6] = { "Pad: < %s >", "Pad: < %s >", "Pad: < %s >", "Pad: < %s >", "Pad: < %s >", "Kol: < %s >" };
+                static const char * const k_col_pri[6] = { "PRIMARY", "PRIMAIRE", "PRIMAR", "PRIMARIO", "PRIMARIO", "BIRINCIL" };
+                static const char * const k_col_alt[6] = { "ALTERNATE", "ALTERNATIF", "ALTERNATIV", "ALTERNAT.", "ALTERNO", "IKINCIL" };
+                snprintf(prof_txt, sizeof(prof_txt), k_pad_pf[L], k_profile_names[L][prof_idx]);
+                hg_blit_text(&canvas, &sf, (const uint8_t *)prof_txt,     phrasebook,  56, 93, 0x1F, 1, 0);
+                hg_blit_text(&canvas, &sf, (const uint8_t *)k_col_pri[L], phrasebook, 312, 93, 0x1F, 1, 0);
+                hg_blit_text(&canvas, &sf, (const uint8_t *)k_col_alt[L], phrasebook, 458, 93, 0x1F, 1, 0);
+            } else {
+                snprintf(prof_txt, sizeof(prof_txt), k_prof_fmt[L], k_profile_names[L][prof_idx]);
+                hg_blit_text(&canvas, &sf, (const uint8_t *)prof_txt, phrasebook, 64, 93, 0x1F, 1, 0);
+            }
 
             int nb = is_pad ? HG_BIND_COUNT : keys_bind_count_for_ui(ui);
             bool is_common = (!is_pad && ui->keys_profile == 4);
@@ -1431,14 +1553,23 @@ void hg_settings_render(const HG_SettingsUI *ui, const HG_Config *cfg,
                 int16_t ry = (int16_t)(start_y + i * step_y);
                 int cslot = keys_common_slot(ui, i);
                 const char *lbl = is_common ? k_common_names[L][cslot] : k_bind_names[L][i];
-                char kn[32];
                 if (is_pad) {
-                    if (ui->listening_for_pad && ui->selected_row == i + 1) {
-                        snprintf(kn, sizeof(kn), "%s", k_press_p[L]);
+                    char pri_txt[32], alt_txt[32];
+                    if (ui->listening_for_pad && ui->selected_row == i + 1 && ui->pad_edit_col == 0) {
+                        snprintf(pri_txt, sizeof(pri_txt), "%s", k_press_p[L]);
                     } else {
-                        snprintf(kn, sizeof(kn), "%s", pad_button_short_name(ui->pad_binds[prof_idx][i]));
+                        snprintf(pri_txt, sizeof(pri_txt), "%s", pad_button_short_name(ui->pad_binds[prof_idx][i]));
                     }
+                    if (ui->listening_for_pad && ui->selected_row == i + 1 && ui->pad_edit_col == 1) {
+                        snprintf(alt_txt, sizeof(alt_txt), "%s", k_press_p[L]);
+                    } else {
+                        snprintf(alt_txt, sizeof(alt_txt), "%s", pad_button_short_name(ui->pad_binds_alt[prof_idx][i]));
+                    }
+                    hg_blit_text(&canvas, &sf, (const uint8_t *)lbl,     phrasebook,  54, ry, 0x1F, 1, 0);
+                    hg_blit_text(&canvas, &sf, (const uint8_t *)pri_txt, phrasebook, 312, ry, 0x1F, 1, 0);
+                    hg_blit_text(&canvas, &sf, (const uint8_t *)alt_txt, phrasebook, 458, ry, 0x1F, 1, 0);
                 } else {
+                    char kn[32];
                     if (ui->listening_for_key && ui->selected_row == i + 1) {
                         snprintf(kn, sizeof(kn), "%s", k_press_k[L]);
                     } else if (is_common) {
@@ -1447,9 +1578,9 @@ void hg_settings_render(const HG_SettingsUI *ui, const HG_Config *cfg,
                     } else {
                         keycode_short_name(ui->key_binds[ui->keys_profile][i], kn, sizeof(kn));
                     }
+                    hg_blit_text(&canvas, &sf, (const uint8_t *)lbl, phrasebook,  64, ry, 0x1F, 1, 0);
+                    hg_blit_text(&canvas, &sf, (const uint8_t *)kn,  phrasebook, 360, ry, 0x1F, 1, 0);
                 }
-                hg_blit_text(&canvas, &sf, (const uint8_t *)lbl, phrasebook,  64, ry, 0x1F, 1, 0);
-                hg_blit_text(&canvas, &sf, (const uint8_t *)kn,  phrasebook, 360, ry, 0x1F, 1, 0);
             }
             hg_blit_text(&canvas, &sf, (const uint8_t *)(is_pad ? k_rst_p[L] : k_rst_k[L]), phrasebook,  74, 358, 0x1F, 1, 0);
             hg_blit_text(&canvas, &sf, (const uint8_t *)k_back_s[L], phrasebook, 386, 358, 0x1F, 1, 0);
@@ -1553,7 +1684,16 @@ void hg_settings_render(const HG_SettingsUI *ui, const HG_Config *cfg,
             int step_y  = is_common ? 34 : 18;
             int start_y = is_common ? 126 : 116;
             int ry = start_y + (ui->selected_row - 1) * step_y;
-            if (listening) {
+            if (is_pad) {
+                int col_x = (ui->pad_edit_col == 1) ? 452 : 306;
+                int col_w = (ui->pad_edit_col == 1) ? 142 : 142;
+                draw_box_outline(out_argb_640x420, 640, 420, 48, ry - 2, 544, step_y + 1, 0xFF447788U, 14, 22, 26);
+                if (listening) {
+                    draw_box_outline(out_argb_640x420, 640, 420, col_x, ry - 2, col_w, step_y + 1, 0xFFFFCC44U, 55, 42, 10);
+                } else {
+                    draw_box_outline(out_argb_640x420, 640, 420, col_x, ry - 2, col_w, step_y + 1, 0xFF88EEBBU, 24, 36, 40);
+                }
+            } else if (listening) {
                 draw_box_outline(out_argb_640x420, 640, 420, 48, ry - 2, 544, step_y + 1, 0xFFFFCC44U, 55, 42, 10);
             } else {
                 draw_box_outline(out_argb_640x420, 640, 420, 48, ry - 2, 544, step_y + 1, 0xFF88EEBBU, 24, 36, 40);

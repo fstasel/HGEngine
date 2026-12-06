@@ -166,6 +166,7 @@ static void imp_rm_rf_contents(const char *dir) {
             imp_rm_rf_contents(sub);
             hg_rmdir(sub);
         } else {
+            chmod(sub, 0666);
             remove(sub);
         }
     }
@@ -527,7 +528,7 @@ static bool archive_entry_cb(const char *rel_path, const uint8_t *data, size_t s
     else if (et == ED_TAG_OCS) ctx->found_any_ocs = true;
     collector_add(ctx->col, canon, data, size, ctx->batch_hint);
     ctx->count++;
-    if (ctx->col->cb && (ctx->count == 1 || (ctx->count % 5) == 0)) {
+    if (ctx->col->cb && (ctx->count == 1 || (ctx->count % 3) == 0)) {
         int pct = 25 + (ctx->col->count * 33) / 180;
         if (pct > 58) pct = 58;
         char msg[200];
@@ -665,6 +666,13 @@ static void scan_filesystem_path(ImportCollector *col, const char *path, int dep
             normalize_canonical_filename(canon);
             col->saw_adf_only = false;
             collector_add(col, canon, buf, rd, ED_TAG_COMMON);
+            if (col->cb && (col->count == 1 || (col->count % 4) == 0)) {
+                int lpct = 14 + (col->count * 42) / 180;
+                if (lpct > 56) lpct = 56;
+                char msg[200];
+                snprintf(msg, sizeof(msg), "Scanning %s (%d files)...", canon, col->count);
+                col->cb(lpct, msg, col->cb_user);
+            }
         }
     }
     free(buf);
@@ -680,7 +688,6 @@ static bool has_core_files_on_disk(const char *dir, HG_Profile *out_prof) {
         "Static/Static.dat",
         "Game/GameFast.dat",
         "Game/GameChip.dat",
-        "Game/ExtraSfx.dat",
         "Game/Game.cpr",
         "Game/Misc.gfx",
         "Game/Items.gfx",
@@ -698,14 +705,16 @@ static bool has_core_files_on_disk(const char *dir, HG_Profile *out_prof) {
         if (!imp_file_exists(p)) return false;
     }
 
-    char sty[600], map_pic[600], cpr[600];
+    char sty[600], map_pic[600], cpr[600], extra_sfx[600];
     snprintf(sty, sizeof(sty), "%s/Styles/Style00.gfx", dir);
     snprintf(map_pic, sizeof(map_pic), "%s/World/Map.pic", dir);
     snprintf(cpr, sizeof(cpr), "%s/Game/Game.cpr", dir);
+    snprintf(extra_sfx, sizeof(extra_sfx), "%s/Game/ExtraSfx.dat", dir);
     bool is_aga = false;
     if (imp_file_size(sty) >= 243000) is_aga = true;
     if (imp_file_size(cpr) >= 6000) is_aga = true;
     if (imp_file_exists(map_pic)) is_aga = true;
+    if (is_aga && !imp_file_exists(extra_sfx)) return false;
     if (out_prof) *out_prof = is_aga ? HG_PROFILE_AGA_CD32 : HG_PROFILE_OCS_ECS;
     return true;
 }
@@ -925,7 +934,7 @@ bool hg_importer_import_paths(const char *const *paths, int num_paths,
             }
             fclose(fp);
         }
-        if (progress_cb && ((i + 1) % 6 == 0 || i + 1 == col.count)) {
+        if (progress_cb && ((i + 1) % 3 == 0 || i + 1 == col.count)) {
             int pct = 60 + ((i + 1) * 24) / col.count;
             char msg[192];
             snprintf(msg, sizeof(msg), "Writing %s (%d/%d)...", f->rel, i + 1, col.count);

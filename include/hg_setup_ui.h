@@ -14,6 +14,7 @@ typedef struct {
     bool     is_dir;
     bool     is_parent;
     bool     is_media;
+    uint8_t  android_action; /* 0 = normal, 1 = SAF file picker, 2 = SAF folder picker */
     uint64_t size;
 } HG_SetupDirEntry;
 
@@ -32,8 +33,10 @@ struct HG_SetupUI {
     bool             can_cancel;
     bool             has_valid_assets;
     bool             dirty_reload;
+    bool             is_staging;
     bool             is_busy;
     bool             cache_erased;
+    int              progress_base_pct;
     char             current_dir[512];
     HG_SetupDirEntry entries[HG_SETUP_MAX_ENTRIES];
     int              entry_count;
@@ -63,5 +66,14 @@ void hg_setup_ui_render(const HG_SetupUI *ui, const HG_Config *cfg, uint32_t *ou
 
 /* Render clean-room Play Store feature graphic & UI showcase screenshots (zero copyrighted assets) */
 bool hg_setup_render_clean_store_assets(const char *out_dir);
+
+#if defined(HG_PLATFORM_ANDROID)
+void hg_android_open_document_picker(void);
+void hg_android_open_folder_picker(void);
+void hg_android_clear_staging_cache(void);
+bool hg_android_poll_import_progress(int *out_pct, char *out_msg, size_t cap);
+bool hg_android_poll_import_staged(char *out_dir, size_t out_cap);
+bool hg_android_has_surface(void);
+#endif
 
 #endif /* HG_SETUP_UI_H */

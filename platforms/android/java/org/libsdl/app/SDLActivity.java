@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -55,6 +56,7 @@ public class SDLActivity extends Activity implements SurfaceHolder.Callback, Vie
     public static native void nativeOnImportProgress(int pct, String message);
 
     private static final int REQ_OPEN_DOCUMENT = 4101;
+    private static final int REQ_OPEN_DOCUMENT_TREE = 4102;
 
     private SurfaceView mSurfaceView;
     private int mButtonsDown = 0;
@@ -174,6 +176,37 @@ public class SDLActivity extends Activity implements SurfaceHolder.Callback, Vie
         }
     }
 
+    public static void openFolderPicker() {
+        final SDLActivity act = sInstance;
+        if (act == null) return;
+        try {
+            act.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                        act.startActivityForResult(intent, REQ_OPEN_DOCUMENT_TREE);
+                    } catch (Throwable t) {
+                    }
+                }
+            });
+        } catch (Throwable t) {
+        }
+    }
+
+    public static void clearStagingCache() {
+        final SDLActivity act = sInstance;
+        if (act == null) return;
+        try {
+            File cacheDir = act.getCacheDir();
+            if (cacheDir != null) {
+                deleteRecursive(new File(cacheDir, "import_staging"));
+            }
+        } catch (Throwable t) {
+        }
+    }
+
     private static String queryDisplayName(ContentResolver cr, Uri uri, int idx) {
         String name = null;
         Cursor cur = null;
@@ -217,36 +250,117 @@ public class SDLActivity extends Activity implements SurfaceHolder.Callback, Vie
         try { f.delete(); } catch (Throwable ignore) {}
     }
 
-    private static void copyUriToDir(ContentResolver cr, Uri uri, File stageDir, int idx, int totalUris) {
-        if (cr == null || uri == null) return;
-        String name = queryDisplayName(cr, uri, idx);
-        File outFile = new File(stageDir, name);
+    private static String sanitizeChildName(String name, String fallback) {
+        if (name == null || name.length() == 0) return fallback;
+        String clean = name.replace('/', '_').replace('\\', '_');
+        if (".".equals(clean) || "..".equals(clean) || clean.length() == 0) return fallback;
+        return clean;
+    }
+
+    private static long queryUriSize(ContentResolver cr, Uri uri) {
+        if (cr == null || uri == null) return 0L;
+        Cursor cur = null;
+        try {
+            cur = cr.query(uri, new String[] { OpenableColumns.SIZE }, null, null, null);
+            if (cur != null && cur.moveToFirst()) {
+                int col = cur.getColumnIndex(OpenableColumns.SIZE);
+                if (col >= 0 && !cur.isNull(col)) {
+                    long sz = cur.getLong(col);
+                    if (sz > 0L) return sz;
+                }
+            }
+        } catch (Throwable t) {
+        } finally {
+            if (cur != null) {
+                try { cur.close(); } catch (Throwable ignore) {}
+            }
+        }
+        return 0L;
+    }
+
+    private static int countTreeFiles(ContentResolver cr, Uri treeUri, String docId, int depth) {
+        if (cr == null || treeUri == null || docId == null || depth > 6) return 0;
+        int total = 0;
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+        Cursor cur = null;
+        try {
+            cur = cr.query(
+                childrenUri,
+                new String[] {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                },
+                null, null, null
+            );
+            if (cur == null) return 0;
+            while (cur.moveToNext()) {
+                String childDocId = cur.getString(0);
+                String rawName = cur.getString(1);
+                String mime = cur.getString(2);
+                if (childDocId == null) continue;
+                String safeName = sanitizeChildName(rawName, "item");
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (safeName.startsWith(".")) continue;
+                    total += countTreeFiles(cr, treeUri, childDocId, depth + 1);
+                } else {
+                    total++;
+                }
+            }
+        } catch (Throwable t) {
+        } finally {
+            if (cur != null) {
+                try { cur.close(); } catch (Throwable ignore) {}
+            }
+        }
+        return total;
+    }
+
+    private static void copySingleUriToFile(ContentResolver cr, Uri uri, File outFile, String label,
+                                            long[] byteState, int fileIdx, int totalFiles) {
+        if (cr == null || uri == null || outFile == null) return;
         InputStream in = null;
         FileOutputStream out = null;
         try {
+            File parent = outFile.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            long knownTotal = (byteState != null) ? byteState[1] : 0L;
+            int initPct = (knownTotal > 0L)
+                          ? (2 + (int)((byteState[0] * 33L) / knownTotal))
+                          : (2 + ((fileIdx * 33) / (totalFiles > 0 ? totalFiles : 1)));
+            if (initPct < 2) initPct = 2;
+            if (initPct > 35) initPct = 35;
             if (sLibLoaded) {
-                nativeOnImportProgress(3, "Copying from storage: " + name);
+                nativeOnImportProgress(initPct, "Staging: " + label);
             }
             in = cr.openInputStream(uri);
             if (in == null) return;
             out = new FileOutputStream(outFile);
             byte[] buf = new byte[65536];
-            long copied = 0;
-            long nextReport = 2L * 1024L * 1024L;
+            long fileCopied = 0L;
             int n;
             while ((n = in.read(buf)) > 0) {
                 out.write(buf, 0, n);
-                copied += n;
-                if (sLibLoaded && copied >= nextReport) {
-                    int pct = 3 + (int)((idx * 5) / (totalUris > 0 ? totalUris : 1));
-                    if (pct > 8) pct = 8;
-                    nativeOnImportProgress(pct, "Copying " + name + " (" + (copied / (1024L * 1024L)) + " MB)...");
-                    nextReport = copied + 2L * 1024L * 1024L;
+                fileCopied += n;
+                if (byteState != null) byteState[0] += n;
+                long nowNs = System.nanoTime();
+                if (sLibLoaded && (byteState == null || (nowNs - byteState[2]) >= 30000000L)) {
+                    if (byteState != null) byteState[2] = nowNs;
+                    long cumBytes = (byteState != null) ? byteState[0] : fileCopied;
+                    int pct = (knownTotal > 0L)
+                              ? (2 + (int)((cumBytes * 33L) / knownTotal))
+                              : (2 + ((fileIdx * 33) / (totalFiles > 0 ? totalFiles : 1)));
+                    if (pct < 2) pct = 2;
+                    if (pct > 35) pct = 35;
+                    String sizeStr = (fileCopied >= 1024L * 1024L)
+                                     ? ((fileCopied / (1024L * 1024L)) + " MB")
+                                     : (((fileCopied + 1023L) / 1024L) + " KB");
+                    nativeOnImportProgress(pct, "Copying " + label + " (" + sizeStr + ")...");
                 }
             }
         } catch (Throwable t) {
             if (sLibLoaded) {
-                nativeOnImportProgress(0, "Failed reading selected file: " + name);
+                nativeOnImportProgress(0, "Failed reading selected file: " + label);
             }
         } finally {
             if (out != null) { try { out.close(); } catch (Throwable ignore) {} }
@@ -254,17 +368,101 @@ public class SDLActivity extends Activity implements SurfaceHolder.Callback, Vie
         }
     }
 
+    private static void copyUriToDir(ContentResolver cr, Uri uri, File stageDir, int idx, int totalUris, long[] byteState) {
+        if (cr == null || uri == null) return;
+        String name = queryDisplayName(cr, uri, idx);
+        copySingleUriToFile(cr, uri, new File(stageDir, name), name, byteState, idx, totalUris);
+    }
+
+    private static void copyTreeNodeToDir(ContentResolver cr, Uri treeUri, String docId, File dstDir,
+                                          int depth, int[] fileCounter, int totalFiles, long[] byteState) {
+        if (cr == null || treeUri == null || docId == null || dstDir == null || depth > 6) return;
+        if (!dstDir.exists()) dstDir.mkdirs();
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+        Cursor cur = null;
+        try {
+            cur = cr.query(
+                childrenUri,
+                new String[] {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                },
+                null, null, null
+            );
+            if (cur == null) return;
+            while (cur.moveToNext()) {
+                String childDocId = cur.getString(0);
+                String rawName = cur.getString(1);
+                String mime = cur.getString(2);
+                if (childDocId == null) continue;
+                String safeName = sanitizeChildName(rawName, "item_" + fileCounter[0]);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (safeName.startsWith(".")) continue;
+                    copyTreeNodeToDir(cr, treeUri, childDocId, new File(dstDir, safeName), depth + 1, fileCounter, totalFiles, byteState);
+                } else {
+                    int fidx = fileCounter[0]++;
+                    Uri childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childDocId);
+                    copySingleUriToFile(cr, childUri, new File(dstDir, safeName), safeName, byteState, fidx, totalFiles);
+                }
+            }
+        } catch (Throwable t) {
+            if (sLibLoaded) {
+                nativeOnImportProgress(0, "Error reading Android folder contents.");
+            }
+        } finally {
+            if (cur != null) {
+                try { cur.close(); } catch (Throwable ignore) {}
+            }
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_OPEN_DOCUMENT) return;
+        if (requestCode != REQ_OPEN_DOCUMENT && requestCode != REQ_OPEN_DOCUMENT_TREE) return;
         if (resultCode != Activity.RESULT_OK || data == null) {
-            if (sLibLoaded) nativeOnImportProgress(0, "Android file selection cancelled.");
+            if (sLibLoaded) nativeOnImportProgress(0, "Android media selection cancelled.");
             return;
         }
         final ContentResolver cr = getContentResolver();
         final File cacheDir = getCacheDir();
         if (cr == null || cacheDir == null) return;
+
+        if (requestCode == REQ_OPEN_DOCUMENT_TREE) {
+            final Uri treeUri = data.getData();
+            if (treeUri == null) {
+                if (sLibLoaded) nativeOnImportProgress(0, "No folder selected.");
+                return;
+            }
+            try {
+                cr.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignore) {}
+            Thread worker = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (sLibLoaded) nativeOnImportProgress(2, "Indexing selected folder from Android storage...");
+                        File stageDir = new File(cacheDir, "import_staging");
+                        deleteRecursive(stageDir);
+                        if (!stageDir.exists()) stageDir.mkdirs();
+                        String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
+                        int totalFiles = countTreeFiles(cr, treeUri, rootDocId, 0);
+                        int[] count = new int[] { 0 };
+                        long[] byteState = new long[] { 0L, 0L, 0L };
+                        copyTreeNodeToDir(cr, treeUri, rootDocId, stageDir, 0, count, totalFiles, byteState);
+                        if (sLibLoaded) {
+                            nativeOnImportProgress(36, "Folder staged (" + count[0] + " files). Importing assets...");
+                            nativeOnImportStaged(stageDir.getAbsolutePath());
+                        }
+                    } catch (Throwable t) {
+                        if (sLibLoaded) nativeOnImportProgress(0, "Failed staging selected Android folder.");
+                    }
+                }
+            }, "HGImportStage");
+            worker.start();
+            return;
+        }
 
         final Uri singleUri = data.getData();
         final ClipData clip = data.getClipData();
@@ -290,14 +488,20 @@ public class SDLActivity extends Activity implements SurfaceHolder.Callback, Vie
                     File stageDir = new File(cacheDir, "import_staging");
                     deleteRecursive(stageDir);
                     if (!stageDir.exists()) stageDir.mkdirs();
+                    long grandTotal = 0L;
                     for (int i = 0; i < uris.length; i++) {
-                        if (uris[i] != null) copyUriToDir(cr, uris[i], stageDir, i, uris.length);
+                        if (uris[i] != null) grandTotal += queryUriSize(cr, uris[i]);
+                    }
+                    long[] byteState = new long[] { 0L, grandTotal, 0L };
+                    for (int i = 0; i < uris.length; i++) {
+                        if (uris[i] != null) copyUriToDir(cr, uris[i], stageDir, i, uris.length, byteState);
                     }
                     if (sLibLoaded) {
-                        nativeOnImportProgress(8, "Media staged. Starting asset importer...");
+                        nativeOnImportProgress(36, "Media staged. Unpacking & importing assets...");
                         nativeOnImportStaged(stageDir.getAbsolutePath());
                     }
                 } catch (Throwable t) {
+                    if (sLibLoaded) nativeOnImportProgress(0, "Failed staging selected file(s).");
                 }
             }
         }, "HGImportStage");
@@ -552,7 +756,7 @@ public class SDLActivity extends Activity implements SurfaceHolder.Callback, Vie
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        if (!sLibLoaded) return;
+        if (!sLibLoaded || sInstance != this) return;
         nativeSetSurface(null, 0, 0);
     }
 

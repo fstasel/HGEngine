@@ -28,6 +28,8 @@ static jclass    g_sdl_cls        = NULL;
 static jmethodID g_mid_vibrate    = NULL;
 static jmethodID g_mid_textinput  = NULL;
 static jmethodID g_mid_openpicker = NULL;
+static jmethodID g_mid_openfolder = NULL;
+static jmethodID g_mid_clearstage = NULL;
 static pthread_mutex_t g_win_mutex = PTHREAD_MUTEX_INITIALIZER;
 static ANativeWindow  *g_native_win = NULL;
 static int             g_view_w = 1280;
@@ -203,6 +205,8 @@ jint Java_org_libsdl_app_SDLActivity_nativeInit(JNIEnv *env, jclass cls, jstring
                 g_mid_vibrate    = (*env)->GetStaticMethodID(env, g_sdl_cls, "vibrateGamepad", "(III)V");
                 g_mid_textinput  = (*env)->GetStaticMethodID(env, g_sdl_cls, "setTextInputActive", "(I)V");
                 g_mid_openpicker = (*env)->GetStaticMethodID(env, g_sdl_cls, "openDocumentPicker", "()V");
+                g_mid_openfolder = (*env)->GetStaticMethodID(env, g_sdl_cls, "openFolderPicker", "()V");
+                g_mid_clearstage = (*env)->GetStaticMethodID(env, g_sdl_cls, "clearStagingCache", "()V");
             }
         }
         if (jpath) {
@@ -251,8 +255,27 @@ void Java_org_libsdl_app_SDLActivity_nativeSetSurface(JNIEnv *env, jclass cls, j
         g_view_h = nh;
         compute_native_buf_size(g_view_w, g_view_h, &g_buf_w, &g_buf_h);
         ANativeWindow_setBuffersGeometry(g_native_win, g_buf_w, g_buf_h, WINDOW_FORMAT_RGBA_8888);
+        if (g_canvas_fb) {
+            ANativeWindow_Buffer buf;
+            if (ANativeWindow_lock(g_native_win, &buf, NULL) == 0 && buf.bits) {
+                uint32_t *dst = (uint32_t *)buf.bits;
+                int cw = (buf.width < g_buf_w) ? buf.width : g_buf_w;
+                int ch = (buf.height < g_buf_h) ? buf.height : g_buf_h;
+                for (int y = 0; y < ch; y++) {
+                    memcpy(dst + (size_t)y * buf.stride, g_canvas_fb + (size_t)y * g_buf_w, (size_t)cw * sizeof(uint32_t));
+                }
+                ANativeWindow_unlockAndPost(g_native_win);
+            }
+        }
     }
     pthread_mutex_unlock(&g_win_mutex);
+}
+
+bool hg_android_has_surface(void) {
+    pthread_mutex_lock(&g_win_mutex);
+    bool has = (g_native_win != NULL);
+    pthread_mutex_unlock(&g_win_mutex);
+    return has;
 }
 
 /* kind: 0 = motion, 1 = button down, 2 = button up, 3 = wheel */
@@ -794,10 +817,30 @@ void hg_android_open_document_picker(void) {
     (*env)->CallStaticVoidMethod(env, g_sdl_cls, g_mid_openpicker);
 }
 
+void hg_android_open_folder_picker(void) {
+    if (!g_jvm || !g_sdl_cls || !g_mid_openfolder) return;
+    JNIEnv *env = NULL;
+    if ((*g_jvm)->GetEnv(g_jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || !env) return;
+    (*env)->CallStaticVoidMethod(env, g_sdl_cls, g_mid_openfolder);
+}
+
+void hg_android_clear_staging_cache(void) {
+    if (!g_jvm || !g_sdl_cls || !g_mid_clearstage) return;
+    JNIEnv *env = NULL;
+    if ((*g_jvm)->GetEnv(g_jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || !env) return;
+    (*env)->CallStaticVoidMethod(env, g_sdl_cls, g_mid_clearstage);
+}
+
 static pthread_mutex_t g_imp_prog_mutex = PTHREAD_MUTEX_INITIALIZER;
-static bool            g_imp_prog_dirty = false;
-static int             g_imp_prog_pct   = 0;
-static char            g_imp_prog_msg[192] = "";
+#define IMP_PROG_Q_CAP 16
+static struct {
+    int  pct;
+    char msg[192];
+} g_imp_prog_q[IMP_PROG_Q_CAP];
+static int  g_imp_prog_head = 0;
+static int  g_imp_prog_tail = 0;
+static bool g_imp_staged_dirty = false;
+static char g_imp_staged_dir[512] = "";
 
 __attribute__((visibility("default")))
 void Java_org_libsdl_app_SDLActivity_nativeOnImportProgress(JNIEnv *env, jclass cls, jint pct, jstring jmsg) {
@@ -805,10 +848,19 @@ void Java_org_libsdl_app_SDLActivity_nativeOnImportProgress(JNIEnv *env, jclass 
     if (!env) return;
     const char *utf = jmsg ? (*env)->GetStringUTFChars(env, jmsg, NULL) : NULL;
     pthread_mutex_lock(&g_imp_prog_mutex);
-    g_imp_prog_pct   = (int)pct;
-    if (utf) snprintf(g_imp_prog_msg, sizeof(g_imp_prog_msg), "%s", utf);
-    else     g_imp_prog_msg[0] = '\0';
-    g_imp_prog_dirty = true;
+    int next = (g_imp_prog_head + 1) % IMP_PROG_Q_CAP;
+    if (next == g_imp_prog_tail) {
+        /* Overwrite the latest entry if producer outruns consumer cleanly */
+        int prev = (g_imp_prog_head + IMP_PROG_Q_CAP - 1) % IMP_PROG_Q_CAP;
+        g_imp_prog_q[prev].pct = (int)pct;
+        if (utf) snprintf(g_imp_prog_q[prev].msg, sizeof(g_imp_prog_q[prev].msg), "%s", utf);
+        else     g_imp_prog_q[prev].msg[0] = '\0';
+    } else {
+        g_imp_prog_q[g_imp_prog_head].pct = (int)pct;
+        if (utf) snprintf(g_imp_prog_q[g_imp_prog_head].msg, sizeof(g_imp_prog_q[g_imp_prog_head].msg), "%s", utf);
+        else     g_imp_prog_q[g_imp_prog_head].msg[0] = '\0';
+        g_imp_prog_head = next;
+    }
     pthread_mutex_unlock(&g_imp_prog_mutex);
     if (utf) (*env)->ReleaseStringUTFChars(env, jmsg, utf);
 }
@@ -816,11 +868,11 @@ void Java_org_libsdl_app_SDLActivity_nativeOnImportProgress(JNIEnv *env, jclass 
 bool hg_android_poll_import_progress(int *out_pct, char *out_msg, size_t cap) {
     bool has = false;
     pthread_mutex_lock(&g_imp_prog_mutex);
-    if (g_imp_prog_dirty) {
+    if (g_imp_prog_tail != g_imp_prog_head) {
         has = true;
-        if (out_pct) *out_pct = g_imp_prog_pct;
-        if (out_msg && cap > 0) snprintf(out_msg, cap, "%s", g_imp_prog_msg);
-        g_imp_prog_dirty = false;
+        if (out_pct) *out_pct = g_imp_prog_q[g_imp_prog_tail].pct;
+        if (out_msg && cap > 0) snprintf(out_msg, cap, "%s", g_imp_prog_q[g_imp_prog_tail].msg);
+        g_imp_prog_tail = (g_imp_prog_tail + 1) % IMP_PROG_Q_CAP;
     }
     pthread_mutex_unlock(&g_imp_prog_mutex);
     return has;
@@ -832,14 +884,24 @@ void Java_org_libsdl_app_SDLActivity_nativeOnImportStaged(JNIEnv *env, jclass cl
     if (!env || !jdir) return;
     const char *utf = (*env)->GetStringUTFChars(env, jdir, NULL);
     if (!utf) return;
-    char *copy = strdup(utf);
+    pthread_mutex_lock(&g_imp_prog_mutex);
+    snprintf(g_imp_staged_dir, sizeof(g_imp_staged_dir), "%s", utf);
+    g_imp_staged_dirty = (g_imp_staged_dir[0] != '\0');
+    pthread_mutex_unlock(&g_imp_prog_mutex);
     (*env)->ReleaseStringUTFChars(env, jdir, utf);
-    if (!copy) return;
-    SDL_Event ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.type = SDL_DROPFILE;
-    ev.drop.file = copy;
-    if (SDL_PushEvent(&ev) < 0) free(copy);
+}
+
+bool hg_android_poll_import_staged(char *out_dir, size_t out_cap) {
+    bool has = false;
+    pthread_mutex_lock(&g_imp_prog_mutex);
+    if (g_imp_staged_dirty && g_imp_staged_dir[0] != '\0') {
+        has = true;
+        if (out_dir && out_cap > 0) snprintf(out_dir, out_cap, "%s", g_imp_staged_dir);
+        g_imp_staged_dir[0] = '\0';
+        g_imp_staged_dirty = false;
+    }
+    pthread_mutex_unlock(&g_imp_prog_mutex);
+    return has;
 }
 
 /* Android Bluetooth / USB Gamepad API (up to 4 controllers) */

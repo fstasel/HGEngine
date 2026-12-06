@@ -109,7 +109,9 @@ bool save_game_slot_ex(int slot, bool is_mp_slot, const HG_MapWorld *w, int locn
     int max_p = (w->num_players == 3) ? 3 : 4;
     for (int p = 0; p < max_p; p++) if (!w->players[p].dead) alive++;
     sv->hdr.alive_count = alive;
-    int np = (net && net->active) ? net->num_players : w->num_players;
+    int np = (is_mp_slot && net && net->session_num_players >= 1 && net->session_num_players <= 4)
+             ? net->session_num_players
+             : ((net && net->active) ? net->num_players : w->num_players);
     sv->hdr.num_players = (uint8_t)((np >= 1 && np <= 4) ? np : 1);
     snprintf(sv->hdr.map_name, sizeof(sv->hdr.map_name), "%s", hg_settings_map_name(w->map_num));
     format_local_save_datetime(sv->hdr.timestamp, sizeof(sv->hdr.timestamp));
