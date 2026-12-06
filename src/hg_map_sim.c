@@ -936,9 +936,9 @@ void hg_map_tick_50hz(HG_MapWorld *w, int tick, HG_ScrollyState *scrolly) {
                 if (ps->fire_splat && ps->fire_dist < 4 && !ps->fire_ricochet) {
                     w->rng_state = w->rng_state * 1664525U + 1013904223U;
                     uint16_t r16 = (uint16_t)(w->rng_state >> 16);
-                    if (ps->fire_against_door) {
+                    if (ps->fire_against_door && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 11)) {
                         hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 11, 2, ps->fire_dist_vol, 150, 1);
-                    } else if (r16 <= 20000U) {
+                    } else if (!ps->fire_against_door && r16 <= 20000U && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 29)) {
                         hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 29, 2, ps->fire_dist_vol, 128, 1);
                     } else {
                         hg_audio_play_sfx(HG_SFX_BANK_CHIP,   9, 2, ps->fire_dist_vol, 428, 0);

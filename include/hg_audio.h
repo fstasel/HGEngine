@@ -31,6 +31,7 @@ int  hg_audio_get_music_volume(void);
  * vol_0_63: Amiga Paula volume 0..63; period: Amiga PAL period (3546895 / period Hz);
  * rand_jitter: 0 = exact period, 1 = +-64 jitter (play_ex_sfx_rand), 2 = +-256 jitter.
  */
+bool hg_audio_has_sfx(int bank, int sample_1based);
 void hg_audio_play_sfx(int bank, int sample_1based, int channel, int vol_0_63, int period, int rand_jitter);
 void hg_audio_play_player_fire_sfx(int player_idx, int bank, int sample_1based, int channel, int vol_0_63, int period);
 void hg_audio_stop_sfx_channel(int channel);

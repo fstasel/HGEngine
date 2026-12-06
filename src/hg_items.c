@@ -257,8 +257,11 @@ bool hg_combat_fire_weapon(HG_MapWorld *w, int p_idx, HG_ScrollyState *scrolly) 
         uint16_t ex_per = hg_be16(item + 272);
         uint8_t  st_smp = item[267];
         uint16_t st_per = hg_be16(item + 268);
-        if (ex_smp > 0)      hg_audio_play_player_fire_sfx(p_idx, HG_SFX_BANK_EXTRA, ex_smp, p_idx & 1, 63, ex_per ? ex_per : 200);
-        else if (st_smp > 0) hg_audio_play_player_fire_sfx(p_idx, HG_SFX_BANK_FAST,  st_smp, 0,         63, st_per ? st_per : 300);
+        if (ex_smp > 0 && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, ex_smp)) {
+            hg_audio_play_player_fire_sfx(p_idx, HG_SFX_BANK_EXTRA, ex_smp, p_idx & 1, 63, ex_per ? ex_per : 200);
+        } else if (st_smp > 0) {
+            hg_audio_play_player_fire_sfx(p_idx, HG_SFX_BANK_FAST,  st_smp, 0,         63, st_per ? st_per : 300);
+        }
         p->fire_flash_col = item[266];
         p->fire_flash_dur = (item[266] != 0) ? 5 : 0;
         p->fire_anim      = item[264];
@@ -566,8 +569,11 @@ bool hg_combat_fire_weapon(HG_MapWorld *w, int p_idx, HG_ScrollyState *scrolly) 
 
     if (p->using_ammo == 0) {
         /* Empty click (ItemUsage.s:47-50, 89-99, 370-373) */
-        if (clip1 == 49) hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 18, p_idx & 1, 63, 180, 0);
-        else             hg_audio_play_sfx(HG_SFX_BANK_FAST,  3,  p_idx & 1, 63, 360, 0);
+        if (clip1 == 49 && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 18)) {
+            hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 18, p_idx & 1, 63, 180, 0);
+        } else {
+            hg_audio_play_sfx(HG_SFX_BANK_FAST,  3,  p_idx & 1, 63, 360, 0);
+        }
         return true;
     }
 
@@ -597,9 +603,9 @@ bool hg_combat_fire_weapon(HG_MapWorld *w, int p_idx, HG_ScrollyState *scrolly) 
     uint16_t ex_per = hg_be16(item + 272);
     uint8_t  st_smp = item[267];
     uint16_t st_per = hg_be16(item + 268);
-    if (item[255] == 18) {
+    if (!w->is_ocs && item[255] == 18 && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 30)) {
         hg_audio_play_player_fire_sfx(p_idx, HG_SFX_BANK_EXTRA, 30, p_idx & 1, 63, 128);
-    } else if (ex_smp > 0) {
+    } else if (ex_smp > 0 && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, ex_smp)) {
         hg_audio_play_player_fire_sfx(p_idx, HG_SFX_BANK_EXTRA, ex_smp, p_idx & 1, 63, ex_per ? ex_per : 200);
     } else if (st_smp > 0) {
         hg_audio_play_player_fire_sfx(p_idx, HG_SFX_BANK_FAST, st_smp, 0, 63, st_per ? st_per : 300);
@@ -699,7 +705,10 @@ bool hg_combat_fire_weapon(HG_MapWorld *w, int p_idx, HG_ScrollyState *scrolly) 
                 if (sid >= 0) {
                     hg_combat_damage_sentry_internal(w, sid, raw_dmg, false);
                     p->fire_against_door = true;
-                    if (!p->fire_ricochet) hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 11, 2, vol, 150, 1);
+                    if (!p->fire_ricochet) {
+                        if (hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 11)) hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 11, 2, vol, 150, 1);
+                        else                                         hg_audio_play_sfx(HG_SFX_BANK_CHIP,   9, 2, vol, 428, 0);
+                    }
                 } else {
                     int hit_p = hg_combat_find_player_at_cell_alive(w, cur);
                     if (hit_p >= 0 && hit_p != p_idx) {
@@ -710,8 +719,9 @@ bool hg_combat_fire_weapon(HG_MapWorld *w, int p_idx, HG_ScrollyState *scrolly) 
                         bool metal = (blk == 20 || blk == 21);
                         p->fire_against_door = metal;
                         if (!p->fire_ricochet) {
-                            if (metal) hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 11, 2, vol, 150, 1);
-                            else       hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 29, 2, vol, 128, 1);
+                            if (metal && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 11))      hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 11, 2, vol, 150, 1);
+                            else if (!metal && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 29)) hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 29, 2, vol, 128, 1);
+                            else                                                        hg_audio_play_sfx(HG_SFX_BANK_CHIP,   9, 2, vol, 428, 0);
                         }
                     }
                 }
@@ -721,7 +731,10 @@ bool hg_combat_fire_weapon(HG_MapWorld *w, int p_idx, HG_ScrollyState *scrolly) 
         if (c1 & KEEP_OPAQUE_BIT) {
             p->fire_dist_vol     = (uint8_t)vol;
             p->fire_against_door = false;
-            if (!p->fire_ricochet) hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 29, 2, vol, 128, 1);
+            if (!p->fire_ricochet) {
+                if (hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 29)) hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 29, 2, vol, 128, 1);
+                else                                         hg_audio_play_sfx(HG_SFX_BANK_CHIP,   9, 2, vol, 428, 0);
+            }
             break;
         }
         if ((c1 & KEEP_AUX) == KEEP_AUX_BIT && w->style_num != 4) {
@@ -785,11 +798,15 @@ bool hg_combat_reload_weapon(HG_MapWorld *w, int p_idx, HG_ScrollyState *scrolly
         p->using_ammo = max_rounds;
     }
 
-    /* Authentic reload SFX (Controls&Movement.s:7445-7456) */
+    /* Authentic reload SFX (Controls&Movement.s:7443-7456 — ExtraSfx #32 is CD32-only; OCS uses Fast #4 GunReLoad.8svx!) */
     uint16_t ex_smp = hg_be16(item + 270);
-    if (ex_smp == 22)      hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 32, p_idx & 1, 50, 128, 0);
-    else if (clips[0] == 49) hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 25, p_idx & 1, 63, 271, 0);
-    else                   hg_audio_play_sfx(HG_SFX_BANK_FAST,  4,  p_idx & 1, 63, 380, 0);
+    if (!w->is_ocs && ex_smp == 22 && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 32)) {
+        hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 32, p_idx & 1, 50, 128, 0);
+    } else if (clips[0] == 49 && hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 25)) {
+        hg_audio_play_sfx(HG_SFX_BANK_EXTRA, 25, p_idx & 1, 63, 271, 0);
+    } else {
+        hg_audio_play_sfx(HG_SFX_BANK_FAST,  4,  p_idx & 1, 63, 380, 0);
+    }
     return true;
 }
 

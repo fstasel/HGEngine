@@ -596,9 +596,9 @@ void hg_composite_game_frame_ex(const uint8_t *views_buffer,
                         if (in_sky_y && vsky[q]) {
                             if (idx == 38) { *dst_row++ = sky_c38; continue; }
                             if (idx == 54) { *dst_row++ = sky_c54; continue; }
-                            if (idx == 22) { *dst_row++ = sky_c22; continue; }
+                            if (!is_ocs && idx == 22) { *dst_row++ = sky_c22; continue; }
                         }
-                        if ((idx == 41 || (is_ocs && idx == 9)) && exp_mask && ((exp_mask[off] >> bit) & 1U)) {
+                        if (!is_ocs && idx == 41 && exp_mask && ((exp_mask[off] >> bit) & 1U)) {
                             *dst_row++ = exp_core_col;
                             continue;
                         }
@@ -697,9 +697,9 @@ void hg_composite_game_frame_ex(const uint8_t *views_buffer,
                         if (in_sky_y && vsky[q]) {
                             if (idx == 38) { *dst_row++ = sky_c38; continue; }
                             if (idx == 54) { *dst_row++ = sky_c54; continue; }
-                            if (idx == 22) { *dst_row++ = sky_c22; continue; }
+                            if (!is_ocs && idx == 22) { *dst_row++ = sky_c22; continue; }
                         }
-                        if ((idx == 41 || (is_ocs && idx == 9)) && exp_mask && ((exp_mask[off] >> bit) & 1U)) {
+                        if (!is_ocs && idx == 41 && exp_mask && ((exp_mask[off] >> bit) & 1U)) {
                             *dst_row++ = exp_core_col;
                             continue;
                         }

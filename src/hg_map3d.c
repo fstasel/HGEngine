@@ -269,7 +269,7 @@ bool hg_map_load_ex(const HG_Config *cfg,
         }
     }
 
-    world->is_ocs = (cfg->profile == HG_PROFILE_OCS_ECS) || (base_misc_sz > 0 && base_misc_sz < 150000U);
+    world->is_ocs = (base_misc_sz > 0) ? (base_misc_sz < 150000U) : (cfg->profile == HG_PROFILE_OCS_ECS);
 
     /* Copy base Misc.gfx and patch in the 4 mercenaries' 3D figures & portraits (copy_figures_to_chip) */
     world->misc_gfx_sz = base_misc_sz;

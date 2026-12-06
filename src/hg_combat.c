@@ -643,7 +643,11 @@ void hg_combat_spawn_explosion(HG_MapWorld *w, uint32_t cidx, int8_t dir, uint8_
     c1 = (c1 & ~KEEP_EXPLOSION) | ((uint32_t)density << 21) | KEEP_EXPLOSION_BIT;
     hg_map_set_cell1(w, cidx, c1);
 
-    hg_combat_play_cell_sfx(w, cidx, HG_SFX_BANK_EXTRA, 26, 2, 256 + density * 20, 1);
+    if (hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 26)) {
+        hg_combat_play_cell_sfx(w, cidx, HG_SFX_BANK_EXTRA, 26, 2, 256 + density * 20, 1);
+    } else {
+        hg_combat_play_cell_sfx(w, cidx, HG_SFX_BANK_FAST,  7,  0, 550, 0);
+    }
     apply_explosion_hit(w, cidx, density, scrolly);
 }
 
@@ -701,7 +705,11 @@ void hg_combat_tick_explosions(HG_MapWorld *w, HG_ScrollyState *scrolly) {
         if (blocked) {
             if (e->decay == 2) {
                 /* Exact Main.s:2681-2684 EXPL_VANISH: play explosion SFX & kill fireball */
-                hg_combat_play_cell_sfx(w, e->cell_idx, HG_SFX_BANK_EXTRA, 26, 2, 256 + e->density * 20, 1);
+                if (hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 26)) {
+                    hg_combat_play_cell_sfx(w, e->cell_idx, HG_SFX_BANK_EXTRA, 26, 2, 256 + e->density * 20, 1);
+                } else {
+                    hg_combat_play_cell_sfx(w, e->cell_idx, HG_SFX_BANK_FAST,  7,  0, 550, 0);
+                }
                 e->active = false;
                 continue;
             }
@@ -711,7 +719,11 @@ void hg_combat_tick_explosions(HG_MapWorld *w, HG_ScrollyState *scrolly) {
                     e->active = false;
                     continue;
                 }
-                hg_combat_play_cell_sfx(w, e->cell_idx, HG_SFX_BANK_EXTRA, 26, 2, 256 + e->density * 20, 1);
+                if (hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 26)) {
+                    hg_combat_play_cell_sfx(w, e->cell_idx, HG_SFX_BANK_EXTRA, 26, 2, 256 + e->density * 20, 1);
+                } else {
+                    hg_combat_play_cell_sfx(w, e->cell_idx, HG_SFX_BANK_FAST,  7,  0, 550, 0);
+                }
             }
             /* Pick random bounce direction avoiding flameback (when decay != 0 / EXPL_NO_DECAY) */
             int8_t nd = (int8_t)(hg_combat_next_rng(w) % 6U);
@@ -1073,7 +1085,11 @@ void hg_combat_tick_monsters(HG_MapWorld *w, HG_ScrollyState *scrolly) {
                     if (nblk > 31 || (nblk >= 24 && nblk <= 27)) {
                         uint32_t launch_cell = m->cell_idx;
                         hg_combat_step_cell_dir(m->cell_idx, (int8_t)m->dir, &launch_cell);
-                        hg_combat_play_cell_sfx(w, m->cell_idx, HG_SFX_BANK_EXTRA, 8, 1, 95, 0);
+                        if (hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 8)) {
+                            hg_combat_play_cell_sfx(w, m->cell_idx, HG_SFX_BANK_EXTRA, 8, 1, 95, 0);
+                        } else {
+                            hg_combat_play_cell_sfx(w, m->cell_idx, HG_SFX_BANK_FAST,  1, 1, 340, 0);
+                        }
                         hg_combat_spawn_explosion(w, launch_cell, (int8_t)m->dir,
                                                   md[18],
                                                   (int8_t)(fb_dens - 1), md[19],
@@ -1297,7 +1313,11 @@ void hg_combat_tick_sentries(HG_MapWorld *w, HG_ScrollyState *scrolly) {
             if (blk == 5 || blk == 7) continue;
             bool is_target = (blk >= 8 && blk <= 15) || (s->shoot_players != 0 && blk >= 32 && blk <= 47);
             if (is_target) {
-                hg_combat_play_cell_sfx(w, s->cell_idx, HG_SFX_BANK_EXTRA, 8, 1, 95, 0);
+                if (hg_audio_has_sfx(HG_SFX_BANK_EXTRA, 8)) {
+                    hg_combat_play_cell_sfx(w, s->cell_idx, HG_SFX_BANK_EXTRA, 8, 1, 95, 0);
+                } else {
+                    hg_combat_play_cell_sfx(w, s->cell_idx, HG_SFX_BANK_FAST,  1, 1, 340, 0);
+                }
                 uint32_t launch = s->cell_idx;
                 uint32_t ahead;
                 if (hg_combat_step_cell_dir(s->cell_idx, (int8_t)(s->dir & 3U), &ahead)) {

@@ -177,6 +177,7 @@ int main(int argc, char **argv) {
     char import_src_path[512] = "";
     char dump_setup_dir[512]  = "";
 
+    bool explicit_profile = false;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--self-test") == 0) {
             run_selftest = true;
@@ -200,9 +201,17 @@ int main(int argc, char **argv) {
             snprintf(cfg.whdload_root, sizeof(cfg.whdload_root), "%s", cfg.assets_root);
         } else if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
             const char *p = argv[++i];
+            explicit_profile = true;
             if (strcmp(p, "ocs") == 0) cfg.profile = HG_PROFILE_OCS_ECS;
             else if (strcmp(p, "enhanced") == 0) cfg.profile = HG_PROFILE_ENHANCED;
             else cfg.profile = HG_PROFILE_AGA_CD32;
+        }
+    }
+    if (!explicit_profile && import_src_path[0] == '\0') {
+        HG_Profile detected_disk_prof = cfg.profile;
+        if (hg_importer_has_valid_assets(cfg.assets_root, &detected_disk_prof)) {
+            cfg.profile = detected_disk_prof;
+            snprintf(cfg.whdload_root, sizeof(cfg.whdload_root), "%s", cfg.assets_root);
         }
     }
 

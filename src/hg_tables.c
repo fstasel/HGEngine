@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define HG_TABLES_MAGIC 0x48475442U /* "HGTB" */
+#define HG_TABLES_MAGIC 0x48475432U /* "HGT2" */
 
 uint8_t  g_audio_dist[1728];
 int8_t   g_block_removal[67][8][4];
@@ -13,40 +13,76 @@ uint32_t g_sky_grad[5][44];
 uint32_t g_planet_grad[5][44];
 uint32_t g_mist_grad[5][44];
 
+static bool s_tables_inited = false;
+static bool s_has_occ       = false;
+static bool s_has_sky       = false;
+
 static uint32_t make_rgb(uint8_t r, uint8_t g, uint8_t b) {
     return 0xFF000000U | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
+static uint32_t add_rgb_clamped(uint32_t base, int dr, int dg, int db) {
+    int r = (int)((base >> 16) & 0xFFU) + dr;
+    int g = (int)((base >>  8) & 0xFFU) + dg;
+    int b = (int)( base        & 0xFFU) + db;
+    if (r < 0) r = 0; else if (r > 255) r = 255;
+    if (g < 0) g = 0; else if (g > 255) g = 255;
+    if (b < 0) b = 0; else if (b > 255) b = 255;
+    return make_rgb((uint8_t)r, (uint8_t)g, (uint8_t)b);
+}
+
 static uint32_t lerp_rgb(uint32_t c0, uint32_t c1, int i, int n) {
     if (n <= 1) return c0;
-    uint32_t r0 = (c0 >> 16) & 0xFFU, g0 = (c0 >> 8) & 0xFFU, b0 = c0 & 0xFFU;
-    uint32_t r1 = (c1 >> 16) & 0xFFU, g1 = (c1 >> 8) & 0xFFU, b1 = c1 & 0xFFU;
-    uint32_t r = r0 + ((r1 - r0) * (uint32_t)i) / (uint32_t)(n - 1);
-    uint32_t g = g0 + ((g1 - g0) * (uint32_t)i) / (uint32_t)(n - 1);
-    uint32_t b = b0 + ((b1 - b0) * (uint32_t)i) / (uint32_t)(n - 1);
+    int r0 = (int)((c0 >> 16) & 0xFFU), g0 = (int)((c0 >> 8) & 0xFFU), b0 = (int)(c0 & 0xFFU);
+    int r1 = (int)((c1 >> 16) & 0xFFU), g1 = (int)((c1 >> 8) & 0xFFU), b1 = (int)(c1 & 0xFFU);
+    int r = r0 + ((r1 - r0) * i) / (n - 1);
+    int g = g0 + ((g1 - g0) * i) / (n - 1);
+    int b = b0 + ((b1 - b0) * i) / (n - 1);
     return make_rgb((uint8_t)r, (uint8_t)g, (uint8_t)b);
 }
 
 static void init_procedural_skies(void) {
-    /* Procedural horizon mist & fallback sky/planet gradients (overridden by extracted AGA tables when present) */
+    /* Procedural horizon mist & clean-room atmospheric sky/planet gradients (overridden by extracted OCS/AGA tables when present) */
     for (int i = 0; i < 44; i++) {
         g_mist_grad[0][i] = 0xFF000000U;
         g_mist_grad[1][i] = make_rgb((uint8_t)i, (uint8_t)(10 + i), (uint8_t)(20 + i * 2));
         g_mist_grad[2][i] = make_rgb((uint8_t)(68 + i * 3), (uint8_t)(60 + i * 4), (uint8_t)(90 + i * 3));
         g_mist_grad[3][i] = make_rgb((uint8_t)(40 + i), (uint8_t)(22 + i), (uint8_t)(10 + i));
-        g_mist_grad[4][i] = make_rgb((uint8_t)(18 + i), (uint8_t)(12 + i), (uint8_t)(36 + i * 2));
+        g_mist_grad[4][i] = make_rgb((uint8_t)(68 + i * 3), (uint8_t)(60 + i * 3), (uint8_t)(90 + i * 3));
     }
 
-    static const uint32_t sky_top[5] = { 0xFF000000U, 0xFF001050U, 0xFF002070U, 0xFF280800U, 0xFF140828U };
-    static const uint32_t sky_bot[5] = { 0xFF000000U, 0xFF284890U, 0xFF9098C8U, 0xFF702410U, 0xFF403070U };
-    static const uint32_t pln_top[5] = { 0xFF102020U, 0xFF581848U, 0xFF184830U, 0xFF701820U, 0xFF482040U };
-    static const uint32_t pln_bot[5] = { 0xFF102020U, 0xFF385090U, 0xFF9090B8U, 0xFF503030U, 0xFF604880U };
+    for (int i = 0; i < 44; i++) {
+        /* Sky 0: indoor / pitch black */
+        g_sky_grad[0][i]    = 0xFF000000U;
+        g_planet_grad[0][i] = 0xFF112222U;
 
-    for (int s = 0; s < 5; s++) {
-        for (int i = 0; i < 44; i++) {
-            g_sky_grad[s][i] = (i == 43 && s > 0) ? 0xFF102020U : lerp_rgb(sky_top[s], sky_bot[s], i, 43);
-            g_planet_grad[s][i] = (i == 43) ? 0xFF102020U : lerp_rgb(pln_top[s], pln_bot[s], i, 43);
+        /* Sky 1: deep indigo zenith curving down to pale cyan dawn horizon */
+        if (i < 20) {
+            g_sky_grad[1][i] = lerp_rgb(0xFF110011U, 0xFF110022U, i, 20);
+        } else {
+            g_sky_grad[1][i] = lerp_rgb(0xFF111122U, 0xFFBBFFEEU, i - 20, 24);
         }
+        g_planet_grad[1][i] = (i == 43) ? 0xFF000011U : add_rgb_clamped(g_sky_grad[1][i], 0, 0, (i < 12) ? 34 : 17);
+
+        /* Sky 2: alien twilight blue-violet curving through dark midnight to magenta horizon */
+        if (i < 20) {
+            g_sky_grad[2][i] = lerp_rgb(0xFF003377U, 0xFF000022U, i, 20);
+        } else {
+            g_sky_grad[2][i] = lerp_rgb(0xFF000022U, 0xFF660077U, i - 20, 24);
+        }
+        g_planet_grad[2][i] = (i == 43) ? 0xFF001100U : add_rgb_clamped(g_sky_grad[2][i], 0, 17, 0);
+
+        /* Sky 3: warm amber-ochre zenith fading to dark crimson-ember horizon */
+        if (i < 22) {
+            g_sky_grad[3][i] = lerp_rgb(0xFFCC8866U, 0xFF550000U, i, 22);
+        } else {
+            g_sky_grad[3][i] = lerp_rgb(0xFF550000U, 0xFF110000U, i - 22, 22);
+        }
+        g_planet_grad[3][i] = add_rgb_clamped(g_sky_grad[3][i], (i < 14) ? 34 : 17, 0, 0);
+
+        /* Sky 4: midnight zenith fading to deep ocean-blue horizon */
+        g_sky_grad[4][i]    = lerp_rgb(0xFF000000U, 0xFF004488U, i, 44);
+        g_planet_grad[4][i] = add_rgb_clamped(g_sky_grad[4][i], 17, 0, 0);
     }
 }
 
@@ -65,10 +101,10 @@ static void init_procedural_audio_dist(void) {
     }
 }
 
-static bool s_tables_inited = false;
-
 void hg_tables_reset(void) {
     s_tables_inited = true;
+    s_has_occ       = false;
+    s_has_sky       = false;
 
     init_procedural_audio_dist();
     init_procedural_skies();
@@ -110,12 +146,13 @@ bool hg_tables_extract_from_exe(const uint8_t *exe_buf, size_t exe_sz,
                 }
             }
             found_occ = true;
+            s_has_occ = true;
             break;
         }
     }
 
-    /* 2. Locate CD32 AGA 24-bit sky + planet tables:
-     *    176 zero bytes (sky 0) followed by sky 1 HI/LO Copper pairs + planet table 1760 bytes later */
+    /* 2a. Locate CD32 AGA 24-bit sky + planet tables:
+     *     176 zero bytes (sky 0) followed by sky 1 HI/LO Copper pairs + planet table 1760 bytes later */
     static const uint8_t k_sky1_sig[16] = {
         0x00, 0x01, 0x00, 0x64, 0x00, 0x01, 0x00, 0x89,
         0x00, 0x01, 0x00, 0xAF, 0x00, 0x02, 0x00, 0xC4
@@ -137,7 +174,39 @@ bool hg_tables_extract_from_exe(const uint8_t *exe_buf, size_t exe_sz,
                     }
                 }
                 found_sky = true;
+                s_has_sky = true;
                 break;
+            }
+        }
+    }
+
+    /* 2b. Locate OCS/ECS 12-bit sky + planet tables:
+     *     88 zero bytes (sky 0 = 44 BE16 words) followed by sky 1 BE16 words + planet table 880 bytes later */
+    if (!found_sky) {
+        static const uint8_t k_ocs_sky1_sig[16] = {
+            0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+            0x01, 0x01, 0x01, 0x02, 0x01, 0x01, 0x01, 0x02
+        };
+        for (size_t off = 88 + 24; off + 1760 - 112 <= exe_sz; off += 2) {
+            if (memcmp(exe_buf + off, k_ocs_sky1_sig, sizeof(k_ocs_sky1_sig)) == 0) {
+                size_t base = off - (88 + 24);
+                bool all_zero = true;
+                for (size_t z = 0; z < 88; z++) {
+                    if (exe_buf[base + z] != 0) { all_zero = false; break; }
+                }
+                if (all_zero && base + 880 + 440 <= exe_sz) {
+                    for (int s = 0; s < 5; s++) {
+                        for (int i = 0; i < 44; i++) {
+                            size_t so = base + (size_t)(s * 44 + i) * 2;
+                            size_t po = base + 880 + (size_t)(s * 44 + i) * 2;
+                            g_sky_grad[s][i]    = hg_amiga12_to_argb(hg_be16(exe_buf + so) & 0x0FFFU);
+                            g_planet_grad[s][i] = hg_amiga12_to_argb(hg_be16(exe_buf + po) & 0x0FFFU);
+                        }
+                    }
+                    found_sky = true;
+                    s_has_sky = true;
+                    break;
+                }
             }
         }
     }
@@ -160,7 +229,7 @@ bool hg_tables_save_file(const char *path) {
     HG_TablesBlob blob;
     memset(&blob, 0, sizeof(blob));
     blob.magic = HG_TABLES_MAGIC;
-    blob.flags = 3U;
+    blob.flags = (s_has_occ ? 1U : 0U) | (s_has_sky ? 2U : 0U);
     memcpy(blob.block_removal, g_block_removal, sizeof(g_block_removal));
     memcpy(blob.sky_grad, g_sky_grad, sizeof(g_sky_grad));
     memcpy(blob.planet_grad, g_planet_grad, sizeof(g_planet_grad));
@@ -180,8 +249,14 @@ bool hg_tables_load_file(const char *path) {
     bool ok = (fread(&blob, 1, sizeof(blob), f) == sizeof(blob) && blob.magic == HG_TABLES_MAGIC);
     fclose(f);
     if (!ok) return false;
-    memcpy(g_block_removal, blob.block_removal, sizeof(g_block_removal));
-    memcpy(g_sky_grad, blob.sky_grad, sizeof(g_sky_grad));
-    memcpy(g_planet_grad, blob.planet_grad, sizeof(g_planet_grad));
+    if (blob.flags & 1U) {
+        memcpy(g_block_removal, blob.block_removal, sizeof(g_block_removal));
+        s_has_occ = true;
+    }
+    if (blob.flags & 2U) {
+        memcpy(g_sky_grad, blob.sky_grad, sizeof(g_sky_grad));
+        memcpy(g_planet_grad, blob.planet_grad, sizeof(g_planet_grad));
+        s_has_sky = true;
+    }
     return true;
 }

@@ -610,6 +610,20 @@ void hg_audio_set_music_volume(int vol_0_100) {
 int hg_audio_get_sfx_volume(void)   { return g_aud.sfx_vol; }
 int hg_audio_get_music_volume(void) { return g_aud.music_vol; }
 
+bool hg_audio_has_sfx(int bank, int sample_1based) {
+    if (bank < 0 || bank >= 3 || sample_1based < 1) return false;
+    const uint8_t *b = g_aud.banks[bank];
+    size_t bsz = g_aud.bank_sz[bank];
+    if (!b || bsz < 16) return false;
+    uint32_t tab_off = (uint32_t)(sample_1based - 1) * 4U;
+    uint32_t first_off = hg_be32(b);
+    if (tab_off + 4 > bsz || tab_off >= first_off) return false;
+    uint32_t smp_off = hg_be32(b + tab_off);
+    if (smp_off >= bsz) return false;
+    HG_Sample8SVX smp;
+    return hg_parse_8svx(b + smp_off, bsz - smp_off, &smp);
+}
+
 void hg_audio_play_sfx(int bank, int sample_1based, int channel, int vol_0_63, int period, int rand_jitter) {
     if (!g_aud.initialized || bank < 0 || bank >= 3 || sample_1based < 1 || vol_0_63 <= 0) return;
     const uint8_t *b = g_aud.banks[bank];

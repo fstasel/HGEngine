@@ -139,13 +139,15 @@ static void render_player_window0_3d(HG_MapWorld *w, const HG_PlayerState *p, ui
                              (int16_t)(vx + 22), (int16_t)(vy + 14), 0x4090, false);
         }
 
-        /* Distant horizon layer: horizons[(dir + 2) & 3] (144x32x1) at (vx+2, vy+24) -> Color 22 (scotch_mist!) */
-        HG_Bob hbob1 = {w->horizons + ((dir + 2) & 3) * 576, 144, 32, 0, 0, 1, {2, 3, 3, 2, 3, 2}};
-        hg_draw_bob(&canvas, &hbob1, (int16_t)(vx + 2), (int16_t)(vy + 24), 0x30);
+        if (!w->is_ocs) {
+            /* CD32 distant horizon layer: horizons[(dir + 2) & 3] (144x32x1) at (vx+2, vy+24) -> Color 22 (scotch_mist!) */
+            HG_Bob hbob1 = {w->horizons + ((dir + 2) & 3) * 576, 144, 32, 0, 0, 1, {2, 3, 3, 2, 3, 2}};
+            hg_draw_bob(&canvas, &hbob1, (int16_t)(vx + 2), (int16_t)(vy + 24), 0x30);
+        }
 
-        /* Near horizon silhouette: horizons[dir] (144x32x1) at (vx+2, vy+24) -> Color 0 (Black) */
+        /* Near horizon silhouette: horizons[dir] (144x32x1) at (vx+2, vy+24 on CD32 / vy+26 on OCS) -> Color 0 (Black) */
         HG_Bob hbob2 = {w->horizons + dir * 576, 144, 32, 0, 0, 1, {2, 2, 2, 2, 2, 2}};
-        hg_draw_bob(&canvas, &hbob2, (int16_t)(vx + 2), (int16_t)(vy + 24), 0x36);
+        hg_draw_bob(&canvas, &hbob2, (int16_t)(vx + 2), (int16_t)(vy + (w->is_ocs ? 26 : 24)), 0x36);
     }
 
     /* 3. Back-to-Front 67-Cell Frustum Rendering (blit_view in Drawviews.s:2825-3523) */
@@ -167,7 +169,7 @@ static void render_player_window0_3d(HG_MapWorld *w, const HG_PlayerState *p, ui
         uint32_t d1 = view1[i];
         if (d1 & KEEP_INVISIBLE_BIT) continue;
         uint32_t d4 = view3[i];
-        bool lit = ((d4 & KEEP_LIGHT_BIT) != 0);
+        bool lit = !w->is_ocs && ((d4 & KEEP_LIGHT_BIT) != 0);
 
         int pos = k_view_offsets[i].actual;
         uint32_t block_rear  = (k_view_offsets[i].back  >= 0) ? view1[k_view_offsets[i].back]  : 0;
@@ -1145,32 +1147,56 @@ void hg_map_render_frame(HG_MapWorld *w,
         int vy_scr = (ps->view_yoffset < 100) ? ps->view_yoffset : (ps->view_yoffset + 9); /* Bottom viewports: out_y = src_y + 9 (113 - 104) */
 
         /* 0. Health bar starburst flash (ColdStartup.s:1761-1791): works on ANY window (3D, Store, DTS, Stats)! */
-        if (ps->fitness_flash_vis && w->game_chip && w->game_chip_sz >= 49576U + 304U) {
+        if (ps->fitness_flash_vis && w->game_chip) {
             static const uint32_t k_fit_pal[4] = {
                 0x00000000U,
                 0xFFFFFFFFU, /* color29 = $FFF bright white starburst */
                 0xFF330000U, /* color30 = $300 */
                 0xFF550000U  /* color31 = $500 */
             };
-            const uint8_t *s67 = w->game_chip + 49576U;
+            bool fit_ocs = w->is_ocs || (w->game_chip_sz < 45000U);
             int fx_bar = ps->view_xoffset + 112;
             int fy_bar = vy_scr - 2;
-            for (int half = 0; half < 2; half++) {
-                const uint8_t *spr = s67 + (size_t)half * 152U;
-                int hx = fx_bar + half * 16;
-                for (int r = 0; r < 17; r++) {
-                    int py = fy_bar + r;
-                    if (py < 0 || py >= 256) continue;
-                    uint32_t p0 = hg_be32(spr + 8 + r * 8 + 0);
-                    uint32_t p1 = hg_be32(spr + 8 + r * 8 + 4);
-                    if ((p0 | p1) == 0) continue;
-                    uint32_t *dst_row = out_argb_320x256 + py * 320;
-                    for (int c = 0; c < 16; c++) {
-                        int bit = 31 - c;
-                        uint8_t col = (uint8_t)(((p0 >> bit) & 1U) | (((p1 >> bit) & 1U) << 1));
-                        if (col == 0) continue;
-                        int px = hx + c;
-                        if (px >= 0 && px < 320) dst_row[px] = k_fit_pal[col];
+            if (fit_ocs && w->game_chip_sz >= 31376U + 7834U) {
+                const uint8_t *s67 = w->game_chip + 31376U + 50U + 3U * 1680U + 36U * 72U;
+                for (int half = 0; half < 2; half++) {
+                    const uint8_t *spr = s67 + (size_t)half * 76U;
+                    int hx = fx_bar + half * 16;
+                    for (int r = 0; r < 17; r++) {
+                        int py = fy_bar + r;
+                        if (py < 0 || py >= 256) continue;
+                        uint16_t p0 = hg_be16(spr + 4 + r * 4 + 0);
+                        uint16_t p1 = hg_be16(spr + 4 + r * 4 + 2);
+                        if ((p0 | p1) == 0) continue;
+                        uint32_t *dst_row = out_argb_320x256 + py * 320;
+                        for (int c = 0; c < 16; c++) {
+                            int bit = 15 - c;
+                            uint8_t col = (uint8_t)(((p0 >> bit) & 1U) | (((p1 >> bit) & 1U) << 1));
+                            if (col == 0) continue;
+                            int px = hx + c;
+                            if (px >= 0 && px < 320) dst_row[px] = k_fit_pal[col];
+                        }
+                    }
+                }
+            } else if (!fit_ocs && w->game_chip_sz >= 49576U + 304U) {
+                const uint8_t *s67 = w->game_chip + 49576U;
+                for (int half = 0; half < 2; half++) {
+                    const uint8_t *spr = s67 + (size_t)half * 152U;
+                    int hx = fx_bar + half * 16;
+                    for (int r = 0; r < 17; r++) {
+                        int py = fy_bar + r;
+                        if (py < 0 || py >= 256) continue;
+                        uint32_t p0 = hg_be32(spr + 8 + r * 8 + 0);
+                        uint32_t p1 = hg_be32(spr + 8 + r * 8 + 4);
+                        if ((p0 | p1) == 0) continue;
+                        uint32_t *dst_row = out_argb_320x256 + py * 320;
+                        for (int c = 0; c < 16; c++) {
+                            int bit = 31 - c;
+                            uint8_t col = (uint8_t)(((p0 >> bit) & 1U) | (((p1 >> bit) & 1U) << 1));
+                            if (col == 0) continue;
+                            int px = hx + c;
+                            if (px >= 0 && px < 320) dst_row[px] = k_fit_pal[col];
+                        }
                     }
                 }
             }
@@ -1202,9 +1228,10 @@ void hg_map_render_frame(HG_MapWorld *w,
             };
 
             bool fe_ocs = w->is_ocs || (w->game_chip_sz < 45000U);
-            if (fe_ocs && w->game_chip_sz >= 31376U + 7832U) {
+            if (fe_ocs && w->game_chip_sz >= 31376U + 7834U) {
+                /* OCS fireeffects starts at GameChip+31376 with a 50-byte blank sprite header ($43f3e - $43f0c = 50)! */
                 const uint8_t *fe_base = w->game_chip + 31376U;
-                size_t mf_off = 200U + (size_t)(ps->fire_anim - 1) * 1680U + (size_t)(ps->fire_frame % 5) * 336U;
+                size_t mf_off = 50U + (size_t)(ps->fire_anim - 1) * 1680U + (size_t)(ps->fire_frame % 5) * 336U;
                 int sx0 = ps->view_xoffset + 73 - 16 + ps->fire_x;
                 int sy0 = vy_scr + 51 + 8;
 
@@ -1244,7 +1271,7 @@ void hg_map_render_frame(HG_MapWorld *w,
                         else if (oy >= 8)  { dir9 = 4; dx_s = ox - 8;  dy_s = oy;      }
                         else               { dir9 = 8; dx_s = ox - 8;  dy_s = oy - 8;  }
                     }
-                    size_t hit_off = 200U + 3U * 1680U + (size_t)(ps->fire_dist * 9 + dir9) * 72U;
+                    size_t hit_off = 50U + 3U * 1680U + (size_t)(ps->fire_dist * 9 + dir9) * 72U;
                     const uint8_t *hspr = fe_base + hit_off;
                     int hx0 = ps->view_xoffset + 73 + dx_s;
                     int hy0 = vy_scr + 57 + dy_s;

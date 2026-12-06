@@ -423,9 +423,12 @@ bool load_demo_assets(const HG_Config *cfg, HG_DemoAssets *a) {
     hg_asset_load(cfg, "Front/Outro.dat",            true, &a->outro_dat,      &a->outro_dat_sz);
     hg_intro_init(&a->intro, cfg);
 
-    a->is_ocs = (cfg->profile == HG_PROFILE_OCS_ECS) ||
-                (a->misc_gfx_sz > 0 && a->misc_gfx_sz < 150000U) ||
-                (!a->front_fill_dat && a->front_dat_sz >= 210000U);
+    if (a->misc_gfx_sz > 0) {
+        a->is_ocs = (a->misc_gfx_sz < 150000U);
+    } else {
+        a->is_ocs = (cfg->profile == HG_PROFILE_OCS_ECS) ||
+                    (!a->front_fill_dat && a->front_dat_sz >= 210000U);
+    }
     if (!a->is_ocs && (!a->world_map_pic || !a->front_fill_dat)) {
         goto fail;
     }
